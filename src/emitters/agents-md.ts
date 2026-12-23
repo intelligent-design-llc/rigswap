@@ -129,15 +129,20 @@ function renderAgentsMd(input: {
   instructions: InstructionDoc[];
   rules: RuleDoc[];
 }): string {
-  const parts = [MANAGED_START, `# ${input.title}`, ""];
+  const firstInstruction = input.instructions[0]?.content.trimStart() ?? "";
+  const skipGeneratedTitle = /^#\s+/.test(firstInstruction);
+  const parts = [MANAGED_START];
+  if (!skipGeneratedTitle) {
+    parts.push(`# ${input.title}`, "");
+  }
   for (const doc of input.instructions) {
     parts.push(doc.content.trimEnd(), "");
   }
   if (input.rules.length > 0) {
-    parts.push("## Rules", "");
+    parts.push("## Rules");
     for (const rule of input.rules) {
       const scope = rule.paths.length > 0 ? ` (${rule.paths.join(", ")})` : "";
-      parts.push(`### ${rule.name}${scope}`, "", rule.body.trimEnd(), "");
+      parts.push(`### ${rule.name}${scope}`, rule.body.trim(), "");
     }
   }
   parts.push(MANAGED_END, "");

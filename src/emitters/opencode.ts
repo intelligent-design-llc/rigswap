@@ -1,6 +1,6 @@
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { stringifyFrontmatter } from "../frontmatter.js";
-import { readFile } from "node:fs/promises";
 import {
   logicalTierFor,
   mapAgentToolsToPermissions,
@@ -36,12 +36,17 @@ export async function emitOpenCode(ir: ProjectIR, backend: BackendPreset): Promi
     if (command.agent) frontmatter.agent = command.agent;
     const model = rewriteModelRef(command.model);
     if (model) frontmatter.model = model;
-    files.push(file(ir.root, dest, stringifyFrontmatter(frontmatter, command.body), "exact", command.source.path, "Slash command"));
+    const rewrittenBody = rewriteClaudeRulePaths(command.body);
+    const commandFidelity = command.frontmatterError || rewrittenBody !== command.body ? "partial" : "exact";
+    files.push(file(ir.root, dest, stringifyFrontmatter(frontmatter, rewrittenBody), commandFidelity, command.source.path, "Slash command"));
     items.push({
       source: rel(ir.root, command.source.path),
       destination: dest,
-      fidelity: "exact",
-      notes: "Command body and $ARGUMENTS preserved.",
+      fidelity: commandFidelity,
+      notes:
+        rewrittenBody !== command.body
+          ? "Command body rewritten from `.claude/rules/` paths to AGENTS.md."
+          : "Command body and $ARGUMENTS preserved.",
     });
   }
 
@@ -52,17 +57,26 @@ export async function emitOpenCode(ir: ProjectIR, backend: BackendPreset): Promi
     };
     if (skill.description) frontmatter.description = skill.description;
     if (skill.disableModelInvocation) frontmatter["disable-model-invocation"] = true;
-    files.push(file(ir.root, dest, stringifyFrontmatter(frontmatter, skill.body), skill.allowedTools || skill.hooks ? "partial" : "exact", skill.source.path, "Portable skill"));
+    const skillFidelity =
+      skill.frontmatterError || skill.allowedTools || skill.hooks ? "partial" : "exact";
+    files.push(file(ir.root, dest, stringifyFrontmatter(frontmatter, skill.body), skillFidelity, skill.source.path, "Portable skill"));
     items.push({
       source: rel(ir.root, skill.source.path),
       destination: dest,
-      fidelity: skill.allowedTools || skill.hooks ? "partial" : "exact",
-      notes: "SKILL.md copied; Claude-only fields noted in lint.",
+      fidelity: skillFidelity,
+      notes: skill.frontmatterError
+        ? "Malformed YAML frontmatter; recovered fields when possible."
+        : "SKILL.md copied; Claude-only fields noted in lint.",
     });
     for (const asset of skill.assets) {
       const from = path.join(path.dirname(skill.source.path), asset);
       const content = await readFile(from, "utf8").catch(() => "");
-      files.push(file(ir.root, `.opencode/skills/${skill.dirName}/${asset}`, content, "exact", from, "Skill asset"));
+      const mode = await stat(from)
+        .then((info) => info.mode & 0o777)
+        .catch(() => undefined);
+      files.push(
+        file(ir.root, `.opencode/skills/${skill.dirName}/${asset}`, content, "exact", from, "Skill asset", mode),
+      );
     }
   }
 
@@ -102,19 +116,6 @@ export async function emitOpenCode(ir: ProjectIR, backend: BackendPreset): Promi
       fidelity: "manual",
       notes: "Claude hooks need a JS/TS plugin; stub includes TODO markers.",
     });
-  }
-
-  if (ir.instructions.some((doc) => doc.local)) {
-    files.push(
-      file(
-        ir.root,
-        ".opencode/.gitignore",
-        "AGENTS.local.md\n",
-        "partial",
-        "CLAUDE.local.md",
-        "Keep local notes untracked",
-      ),
-    );
   }
 
   return { files, items };
@@ -215,6 +216,7 @@ function file(
   fidelity: PlannedFile["fidelity"],
   source: string,
   reason: string,
+  mode?: number,
 ): PlannedFile {
   return {
     path: relativePath,
@@ -225,7 +227,12 @@ function file(
     source,
     target: "opencode",
     reason,
+    ...(mode !== undefined ? { mode } : {}),
   };
+}
+
+function rewriteClaudeRulePaths(body: string): string {
+  return body.replace(/\.claude\/rules\/[^\s)`'"]+/g, "AGENTS.md");
 }
 
 function rel(root: string, filePath: string): string {

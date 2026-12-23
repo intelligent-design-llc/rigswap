@@ -1,6 +1,6 @@
 {
   "name": "rigswap",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Migrate Claude Code setups into portable open-source harnesses and plug-and-play model routing.",
   "type": "module",
   "license": "MIT",
@@ -23,7 +23,9 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

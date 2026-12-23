@@ -126,6 +126,12 @@ export interface ModelRef {
   tier?: ModelTier;
 }
 
+export interface SettingsFileRef {
+  path: string;
+  scope: "repo" | "global";
+  local: boolean;
+}
+
 export interface ProjectIR {
   root: string;
   scope: Scope;
@@ -140,6 +146,7 @@ export interface ProjectIR {
   model?: ModelRef;
   env: Record<string, string>;
   artifacts: ArtifactInventoryItem[];
+  settingsFiles: SettingsFileRef[];
 }
 
 export interface ArtifactInventoryItem {
@@ -158,6 +165,7 @@ export interface PlannedFile {
   source: string;
   target: TargetId | "state";
   reason: string;
+  mode?: number;
 }
 
 export interface PlanItem {
@@ -191,6 +199,7 @@ export interface BackupManifest {
   createdAt: string;
   root: string;
   files: BackupFileRecord[];
+  createdDirs?: string[];
 }
 
 export interface BackupFileRecord {

@@ -16,16 +16,26 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
         hint: "Split durable rules into AGENTS.md sections or path-scoped files so local models keep a usable context window.",
       });
     }
+    if (/(^|\s)@([A-Za-z0-9_./-]+\.[A-Za-z0-9]+|[A-Za-z0-9_./-]+\/[A-Za-z0-9_./-]+)/m.test(doc.content)) {
+      findings.push({
+        id: "claude-at-import",
+        severity: "warning",
+        path: doc.source.path,
+        message: "Claude `@path` imports are Claude-specific and are not portable.",
+        hint: "Inline the imported file into AGENTS.md or replace the `@` import with a normal Markdown link.",
+      });
+    }
     findings.push(...secretFindings(doc.source.path, doc.content));
   }
 
   for (const rule of ir.rules) {
     if (rule.frontmatterError) {
       findings.push({
-        id: "invalid-frontmatter",
-        severity: "error",
+        id: "malformed-frontmatter",
+        severity: "warning",
         path: rule.source.path,
         message: rule.frontmatterError,
+        hint: "Fix the YAML frontmatter. rigswap recovered simple `key: value` fields when possible.",
       });
     }
     if (rule.usedGlobsKey) {
@@ -43,10 +53,11 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
   for (const skill of ir.skills) {
     if (skill.frontmatterError) {
       findings.push({
-        id: "invalid-frontmatter",
-        severity: "error",
+        id: "malformed-frontmatter",
+        severity: "warning",
         path: skill.source.path,
         message: skill.frontmatterError,
+        hint: "Fix the YAML frontmatter. rigswap recovered simple `key: value` fields when possible.",
       });
     }
     if (skill.allowedTools) {
@@ -73,10 +84,20 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
   for (const command of ir.commands) {
     if (command.frontmatterError) {
       findings.push({
-        id: "invalid-frontmatter",
-        severity: "error",
+        id: "malformed-frontmatter",
+        severity: "warning",
         path: command.source.path,
         message: command.frontmatterError,
+        hint: "Fix the YAML frontmatter. rigswap recovered simple `key: value` fields when possible.",
+      });
+    }
+    if (command.body.includes(".claude/rules/")) {
+      findings.push({
+        id: "stale-claude-rule-path",
+        severity: "warning",
+        path: command.source.path,
+        message: "Command body references `.claude/rules/`, which will not exist as a portable path after migration.",
+        hint: "Point the command at AGENTS.md or inline the referenced rule.",
       });
     }
     findings.push(...secretFindings(command.source.path, command.body));
@@ -85,10 +106,11 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
   for (const agent of ir.agents) {
     if (agent.frontmatterError) {
       findings.push({
-        id: "invalid-frontmatter",
-        severity: "error",
+        id: "malformed-frontmatter",
+        severity: "warning",
         path: agent.source.path,
         message: agent.frontmatterError,
+        hint: "Fix the YAML frontmatter. rigswap recovered simple `key: value` fields when possible.",
       });
     }
     findings.push(...secretFindings(agent.source.path, agent.body));
@@ -108,7 +130,23 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
     findings.push(...objectSecretFindings(server.source.path, server.raw, server.id));
   }
 
-  const settingsPaths = new Set(ir.hooks.map((hook) => hook.source.path));
+  for (const settingsFile of ir.settingsFiles) {
+    if (!settingsFile.local) {
+      continue;
+    }
+    findings.push({
+      id: "local-settings",
+      severity: "warning",
+      path: settingsFile.path,
+      message: "`.claude/settings.local.json` is machine-local and is not merged into shared `opencode.json`.",
+      hint: "Review local allow/ask/deny rules separately; keep committed harness config limited to shared settings.",
+    });
+  }
+
+  const settingsPaths = new Set([
+    ...ir.hooks.map((hook) => hook.source.path),
+    ...ir.settingsFiles.map((file) => file.path),
+  ]);
   for (const settingsPath of settingsPaths) {
     if (await pathExists(settingsPath)) {
       try {
@@ -152,7 +190,7 @@ export function scoreCompatibility(ir: ProjectIR, findings: LintFinding[]): numb
 function secretFindings(filePath: string, text: string): LintFinding[] {
   return findSecretsInText(filePath, text).map((hit) => ({
     id: "plaintext-secret",
-    severity: "warning" as const,
+    severity: "error" as const,
     path: filePath,
     message: `Possible plaintext secret ${hit.redacted} found.`,
     hint: hit.hint,
@@ -162,18 +200,26 @@ function secretFindings(filePath: string, text: string): LintFinding[] {
 function objectSecretFindings(filePath: string, value: unknown, prefix?: string): LintFinding[] {
   return findSecretsInObject(filePath, value, prefix).map((hit) => ({
     id: "plaintext-secret",
-    severity: "warning" as const,
+    severity: "error" as const,
     path: filePath,
     message: `Possible plaintext secret at ${hit.key ?? "value"}: ${hit.redacted}.`,
     hint: hit.hint,
   }));
 }
 
+function secretDedupeToken(message: string): string {
+  const redacted = message.match(/(?:[A-Za-z0-9._-]{2,8}…)?\[REDACTED\]/);
+  return redacted?.[0] ?? message;
+}
+
 function dedupeFindings(findings: LintFinding[]): LintFinding[] {
   const seen = new Set<string>();
   const result: LintFinding[] = [];
   for (const finding of findings) {
-    const key = `${finding.id}|${finding.path}|${finding.message}`;
+    const key =
+      finding.id === "plaintext-secret"
+        ? `${finding.id}|${finding.path}|${secretDedupeToken(finding.message)}`
+        : `${finding.id}|${finding.path}|${finding.message}`;
     if (seen.has(key)) continue;
     seen.add(key);
     result.push({

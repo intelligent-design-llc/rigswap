@@ -1,6 +1,6 @@
 import path from "node:path";
 import { readdir } from "node:fs/promises";
-import { pathExists, readTextIfExists, removeIfExists, writeText } from "../fsutil.js";
+import { pathExists, readTextIfExists, removeEmptyDir, removeIfExists, writeText } from "../fsutil.js";
 import type { BackupManifest } from "../types.js";
 import { STATE_DIR } from "../version.js";
 
@@ -40,7 +40,26 @@ export async function rollbackMigration(root: string, backupId?: string): Promis
     }
   }
 
+  const dirs = [...(manifest.createdDirs ?? [])].sort((left, right) => right.length - left.length);
+  for (const relative of dirs) {
+    await removeEmptyDir(path.join(resolved, relative));
+  }
+  for (const file of removed) {
+    await pruneEmptyParents(resolved, path.join(resolved, file));
+  }
+
   return { backupId: id, restored, removed };
+}
+
+async function pruneEmptyParents(root: string, filePath: string): Promise<void> {
+  let current = path.dirname(filePath);
+  while (current.startsWith(root) && current !== root) {
+    const removed = await removeEmptyDir(current);
+    if (!removed) {
+      break;
+    }
+    current = path.dirname(current);
+  }
 }
 
 async function latestBackupId(root: string): Promise<string | undefined> {

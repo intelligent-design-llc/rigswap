@@ -30,7 +30,11 @@ export async function runCli(argv = process.argv): Promise<number> {
     .name("rigswap")
     .description("Migrate Claude Code setups into portable open-source harnesses.")
     .version(VERSION)
-    .showHelpAfterError();
+    .showHelpAfterError()
+    .addHelpText(
+      "after",
+      "\nExit codes:\n  0  success\n  1  runtime error, verify failure, or scan found [error]-level lint findings\n  2  invalid CLI usage\n  3  scan --strict found warnings\n",
+    );
 
   program
     .command("scan")
@@ -38,6 +42,10 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--scope <scope>", "repo | global | all", "repo")
     .option("--json", "print JSON")
     .option("--strict", "exit 3 when warnings are present")
+    .addHelpText(
+      "after",
+      "\nExit codes:\n  0  scan completed with no [error]-level findings\n  1  one or more [error]-level lint findings are present (for example plaintext secrets or invalid JSON)\n  3  --strict and one or more warnings are present\n",
+    )
     .action(async (targetPath: string, flags: SharedFlags) => {
       const scan = await scanProject(targetPath, parseScope(flags.scope));
       if (flags.json) {

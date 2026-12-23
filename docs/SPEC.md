@@ -88,7 +88,7 @@ Flags: `--scope repo\|global\|all`, `--target <csv>`, `--backend`, `--preset`, `
 
 Presets: `portable-all` (default), `opencode-litellm`, `codex-local`.
 
-Exit codes: `0` OK, `1` runtime/parse/verify error, `2` invalid CLI usage, `3` `--strict` warnings.
+Exit codes: `0` OK, `1` runtime/parse/verify error or `scan` `[error]`-level lint findings (such as plaintext secrets), `2` invalid CLI usage, `3` `--strict` warnings.
 
 ---
 
@@ -113,7 +113,9 @@ v0.1 ships repo-scope migration plus `--scope` discovery, OpenCode V2-shaped `op
 
 ## 6. Lint
 
-- invalid YAML frontmatter
+- malformed YAML frontmatter
+- Claude `@path` imports
+- machine-local `.claude/settings.local.json` (inventoried, not merged into shared `opencode.json`)
 - `paths` vs `globs`
 - instruction files > 128 KB
 - non-portable hooks

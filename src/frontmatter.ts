@@ -33,7 +33,7 @@ export function parseFrontmatter(raw: string): FrontmatterResult {
     }
     if (typeof parsed !== "object" || Array.isArray(parsed)) {
       return {
-        data: {},
+        data: recoverSimpleMapping(yamlBlock),
         body,
         error: "YAML frontmatter must be a mapping",
         hadFrontmatter: true,
@@ -47,12 +47,38 @@ export function parseFrontmatter(raw: string): FrontmatterResult {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
-      data: {},
+      data: recoverSimpleMapping(yamlBlock),
       body,
       error: `Invalid YAML frontmatter: ${message}`,
       hadFrontmatter: true,
     };
   }
+}
+
+function recoverSimpleMapping(yamlBlock: string): Record<string, unknown> {
+  const data: Record<string, unknown> = {};
+  for (const line of yamlBlock.split("\n")) {
+    const match = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    if (!match?.[1]) {
+      continue;
+    }
+    const rawValue = (match[2] ?? "").trim();
+    if (!rawValue || rawValue === "|" || rawValue === ">") {
+      continue;
+    }
+    data[match[1]] = stripQuotes(rawValue);
+  }
+  return data;
+}
+
+function stripQuotes(value: string): string {
+  if (
+    (value.startsWith('"') && value.endsWith('"')) ||
+    (value.startsWith("'") && value.endsWith("'"))
+  ) {
+    return value.slice(1, -1);
+  }
+  return value;
 }
 
 export function stringifyFrontmatter(data: Record<string, unknown>, body: string): string {

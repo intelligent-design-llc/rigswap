@@ -25,7 +25,7 @@ describe("scan", () => {
     expect(scan.ir.hooks).toHaveLength(1);
 
     const ids = scan.findings.map((finding) => finding.id);
-    expect(ids).toContain("invalid-frontmatter");
+    expect(ids).toContain("malformed-frontmatter");
     expect(ids).toContain("paths-vs-globs");
     expect(ids).toContain("nonportable-hook");
     expect(ids).toContain("plaintext-secret");

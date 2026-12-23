@@ -175,16 +175,35 @@ export interface OpenCodePermission {
 
 export function mapPermissions(permissions: PermissionSet): OpenCodePermission[] {
   const rules: OpenCodePermission[] = [];
-  for (const rule of permissions.deny) {
-    rules.push(mapPermissionRule(rule, "deny"));
+  for (const rule of permissions.allow) {
+    rules.push(mapPermissionRule(rule, "allow"));
   }
   for (const rule of permissions.ask) {
     rules.push(mapPermissionRule(rule, "ask"));
   }
-  for (const rule of permissions.allow) {
-    rules.push(mapPermissionRule(rule, "allow"));
+  for (const rule of permissions.deny) {
+    rules.push(mapPermissionRule(rule, "deny"));
   }
-  return rules;
+  return sortPermissionRules(rules);
+}
+
+function sortPermissionRules(rules: OpenCodePermission[]): OpenCodePermission[] {
+  const effectRank: Record<OpenCodePermission["effect"], number> = {
+    allow: 0,
+    ask: 1,
+    deny: 2,
+  };
+  return [...rules].sort((left, right) => {
+    const byEffect = effectRank[left.effect] - effectRank[right.effect];
+    if (byEffect !== 0) {
+      return byEffect;
+    }
+    return wildcardRank(left) - wildcardRank(right);
+  });
+}
+
+function wildcardRank(rule: OpenCodePermission): number {
+  return rule.action === "*" || rule.resource === "*" ? 0 : 1;
 }
 
 export function mapPermissionRule(
