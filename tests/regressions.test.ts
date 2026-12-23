@@ -94,7 +94,7 @@ describe("P0 install packaging", () => {
     const installDir = await mkTemp("rigswap-git-install-");
     dirs.push(installDir);
     await writeFile(path.join(installDir, "package.json"), `${JSON.stringify({ name: "install-probe", private: true }, null, 2)}\n`);
-    await execFileAsync("npm", ["install", checkout], { cwd: installDir, timeout: 120_000 });
+    await execFileAsync("npm", ["install", `git+file://${checkout}`], { cwd: installDir, timeout: 120_000 });
     const installedCli = path.join(installDir, "node_modules", "rigswap", "dist", "cli.js");
     const installedStat = await stat(installedCli);
     expect(installedStat.isFile()).toBe(true);
