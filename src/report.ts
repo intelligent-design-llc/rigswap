@@ -1,0 +1,73 @@
+import { redactSecrets } from "./secrets.js";
+import type { FileDiff } from "./engine/diff.js";
+import type { LintFinding, MigrationPlan, ScanResult } from "./types.js";
+import { VERSION } from "./version.js";
+
+export function formatScan(scan: ScanResult): string {
+  const lines = [
+    `rigswap v${VERSION} — scanning ${scan.root} (scope: ${scan.scope})`,
+    "",
+    `Found ${scan.ir.artifacts.length} Claude Code artifact(s), ${scan.findings.length} lint finding(s).`,
+    `Compatibility score: ${scan.score}/100`,
+    "",
+  ];
+  for (const artifact of scan.ir.artifacts) {
+    lines.push(`  ${artifact.path}  (${artifact.summary})`);
+  }
+  if (scan.findings.length > 0) {
+    lines.push("", "Lint:");
+    for (const finding of scan.findings) {
+      lines.push(formatFinding(finding));
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function formatPlan(plan: MigrationPlan): string {
+  const lines = [
+    `rigswap v${VERSION} — plan for ${plan.root}`,
+    `preset: ${plan.preset}  backend: ${plan.backend}  targets: ${plan.targets.join(", ")}`,
+    `Compatibility score: ${plan.score}/100`,
+    "",
+  ];
+  for (const item of plan.items) {
+    lines.push(`  [${item.fidelity.toUpperCase()}] ${item.source} -> ${item.destination}`);
+    lines.push(`           ${item.notes}`);
+  }
+  lines.push("", "Files:");
+  for (const file of plan.files) {
+    lines.push(`  ${file.path}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function formatDiffs(diffs: FileDiff[]): string {
+  const changing = diffs.filter((diff) => diff.status !== "unchanged");
+  if (changing.length === 0) {
+    return "No planned file changes.\n";
+  }
+  return `${changing.map((diff) => diff.patch.trimEnd()).join("\n\n")}\n`;
+}
+
+export function formatFindings(findings: LintFinding[]): string {
+  if (findings.length === 0) {
+    return "No findings.\n";
+  }
+  return `${findings.map(formatFinding).join("\n")}\n`;
+}
+
+function formatFinding(finding: LintFinding): string {
+  const hint = finding.hint ? ` — ${finding.hint}` : "";
+  return `  [${finding.severity}] ${finding.path}: ${redactSecrets(finding.message)}${hint}`;
+}
+
+export function jsonDump(value: unknown): string {
+  return `${JSON.stringify(value, jsonReplacer, 2)}\n`;
+}
+
+function jsonReplacer(_key: string, value: unknown): unknown {
+  if (typeof value === "string") {
+    return redactSecrets(value);
+  }
+  return value;
+}

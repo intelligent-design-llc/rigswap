@@ -1,0 +1,58 @@
+{
+  "name": "rigswap",
+  "version": "0.1.0",
+  "description": "Migrate Claude Code setups into portable open-source harnesses and plug-and-play model routing.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "rigswap": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "docs"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "rigswap": "node dist/cli.js"
+  },
+  "keywords": [
+    "claude-code",
+    "agents.md",
+    "opencode",
+    "codex",
+    "litellm",
+    "mcp",
+    "migration",
+    "cli"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/intelligent-design-llc/rigswap.git"
+  },
+  "dependencies": {
+    "commander": "^14.0.2",
+    "diff": "^8.0.2",
+    "smol-toml": "^1.4.2",
+    "yaml": "^2.8.1"
+  },
+  "devDependencies": {
+    "@types/diff": "^7.0.2",
+    "@types/node": "^22.19.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

@@ -1,0 +1,120 @@
+# rigswap — CLI Specification & Migration Mapping
+
+**Project:** `rigswap`  
+**Status:** v0.1  
+**Package / binary:** `rigswap` (`npx rigswap`)  
+**State directory:** `.rigswap/`
+
+`rigswap` is an open-source migration CLI that moves developers off Claude Code into portable, vendor-neutral open-source harnesses (`AGENTS.md`, OpenCode, Codex / T3 Code) and plug-and-play model routing (LiteLLM, `llama-swap`, Ollama, vLLM, OpenRouter, Venice).
+
+Not affiliated with or endorsed by Anthropic.
+
+This document updates the earlier working-name draft (`offclaude` / `declaude`) to the locked project name `rigswap`.
+
+---
+
+## 1. Positioning and design principles
+
+Developers leaving Claude Code want a portable harness layer that plugs into any model or tool:
+
+- Canonical `AGENTS.md` instructions
+- Portable `SKILL.md` skills and slash commands
+- Portable MCP server registry
+- Model-agnostic routing via LiteLLM, OpenRouter, or local backends
+- Emission to OpenCode, Codex / T3 Code, and future harnesses from one IR
+
+Principles:
+
+1. **Zero-friction first run:** `npx rigswap` scans the current repo.
+2. **Portable Harness IR first:** parsers write a vendor-neutral `ProjectIR`; emitters never read Claude files directly.
+3. **Non-destructive by default:** never delete or mutate `CLAUDE.md`, `.claude/`, or `.mcp.json`. Existing target files are snapshotted to `.rigswap/backups/<id>/`.
+4. **Idempotent and deterministic:** re-running `migrate` produces identical output. Managed Markdown uses `<!-- rigswap:managed -->` markers. `.rigswap/manifest.json` stores content hashes.
+5. **Lifecycle:** `scan -> plan -> diff -> migrate -> verify -> rollback`.
+6. **Honest fidelity:** every artifact is `exact`, `partial`, or `manual`.
+7. **Zero secret leakage:** never expand or write plaintext keys. `${VAR}` becomes `{env:VAR}` (OpenCode), `os.environ/VAR` (LiteLLM), or Codex env maps.
+
+---
+
+## 2. Artifact mapping
+
+| Claude Code source | OpenCode | Codex / T3 Code | LiteLLM / backend | Fidelity |
+|---|---|---|---|---|
+| `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` | — | Exact |
+| `CLAUDE.local.md` | `AGENTS.local.md` | local untracked override | — | Partial |
+| `~/.claude/CLAUDE.md` | `~/.config/opencode/AGENTS.md` | `~/.codex/AGENTS.md` | — | Exact (`--scope global\|all`) |
+| `.claude/rules/*.md` | nested `AGENTS.md` or scoped sections | nested `AGENTS.md` | — | Partial |
+| `.claude/commands/*.md` | `.opencode/commands/` | documented workflows | — | Exact / Partial |
+| `.claude/skills/*/SKILL.md` | `.opencode/skills/` | portable `SKILL.md` | — | Exact core |
+| `.claude/agents/*.md` | `.opencode/agents/` | role prompts | tier alias | Partial |
+| `.mcp.json` | `opencode.json` `mcp.servers` | `.codex/config.toml` `[mcp_servers]` | — | Exact |
+| settings permissions | OpenCode `permissions` | approval / sandbox notes | — | Partial |
+| settings hooks | `.opencode/plugins/claude-hooks-compat.ts` | manual | — | Manual / Warn |
+| model / env | `providers.litellm` | `[model_providers.litellm]` | `litellm-config.yaml` | Exact |
+
+MCP transforms:
+
+1. stdio `command` + `args[]` → OpenCode `type: "local"`, `command: [cmd, ...args]`, `env` → `environment`
+2. HTTP/SSE → OpenCode `type: "remote"`, `url`, `headers`
+3. `${VAR}` → `{env:VAR}` in OpenCode; Codex uses `env_vars` / `env_http_headers`
+
+---
+
+## 3. Model tiers
+
+| Claude tier | Logical tier | Local default |
+|---|---|---|
+| haiku / `claude-haiku-*` | `local-fast` | 7B–14B instruct |
+| sonnet / `claude-sonnet-*` | `local-coder` | 27B–32B coder |
+| opus / `claude-opus-*` | `local-reasoning` | 30B–70B or coder fallback |
+
+`litellm-config.yaml` publishes those logical names and aliases the Claude IDs through `router_settings.model_group_alias`. API keys are always `os.environ/<VAR>`.
+
+Backends: `llama-swap` (`:8081/v1`), Ollama (`:11434/v1`), vLLM (`:8000/v1`), OpenRouter, Venice, or `--backend custom --endpoint <url>`.
+
+---
+
+## 4. CLI
+
+| Command | Mutates disk? |
+|---|---|
+| `rigswap` / `rigswap scan [path]` | No |
+| `rigswap plan [path]` | No |
+| `rigswap diff [path]` | No |
+| `rigswap migrate [path]` | Yes, additive + backup |
+| `rigswap verify [path]` | No |
+| `rigswap rollback [backup-id]` | Yes, restore |
+
+Flags: `--scope repo\|global\|all`, `--target <csv>`, `--backend`, `--preset`, `--endpoint`, `--json`, `--dry-run`, `--yes`, `--strict`.
+
+Presets: `portable-all` (default), `opencode-litellm`, `codex-local`.
+
+Exit codes: `0` OK, `1` runtime/parse/verify error, `2` invalid CLI usage, `3` `--strict` warnings.
+
+---
+
+## 5. Architecture
+
+```text
+src/
+  cli.ts
+  ir via types.ts
+  parsers/claude.ts
+  lint.ts
+  mappers.ts
+  emitters/{agents-md,opencode,codex,litellm}.ts
+  engine/{scan,plan,diff,migrate,verify,rollback}.ts
+```
+
+Stack: TypeScript, Node 22+, ESM, strict mode.
+
+v0.1 ships repo-scope migration plus `--scope` discovery, OpenCode V2-shaped `opencode.json`, Codex MCP/provider TOML, and LiteLLM routing. Live `/v1/models` checks and `sync`/`doctor` are later work.
+
+---
+
+## 6. Lint
+
+- invalid YAML frontmatter
+- `paths` vs `globs`
+- instruction files > 128 KB
+- non-portable hooks
+- plaintext secrets (redacted in output)

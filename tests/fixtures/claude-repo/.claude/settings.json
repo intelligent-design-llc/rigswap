@@ -1,0 +1,19 @@
+{
+  "model": "sonnet",
+  "permissions": {
+    "allow": ["Bash(npm test *)"],
+    "ask": ["Bash(git push *)"],
+    "deny": ["Read(./.env)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [{ "type": "command", "command": "./scripts/check-bash.sh" }]
+      }
+    ]
+  },
+  "env": {
+    "DEMO_FLAG": "1"
+  }
+}

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+coverage/
+.rigswap/
+*.log
+.DS_Store

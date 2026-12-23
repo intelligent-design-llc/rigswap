@@ -1,0 +1,129 @@
+import { createHash } from "node:crypto";
+import {
+  access,
+  copyFile,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import path from "node:path";
+
+export async function pathExists(filePath: string): Promise<boolean> {
+  try {
+    await access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function readTextIfExists(filePath: string): Promise<string | undefined> {
+  if (!(await pathExists(filePath))) {
+    return undefined;
+  }
+  return readFile(filePath, "utf8");
+}
+
+export async function readJsonIfExists(filePath: string): Promise<unknown | undefined> {
+  const text = await readTextIfExists(filePath);
+  if (text === undefined) {
+    return undefined;
+  }
+  return JSON.parse(text) as unknown;
+}
+
+export async function ensureDir(dirPath: string): Promise<void> {
+  await mkdir(dirPath, { recursive: true });
+}
+
+export async function writeText(filePath: string, content: string): Promise<void> {
+  await ensureDir(path.dirname(filePath));
+  await writeFile(filePath, content, "utf8");
+}
+
+export async function listFilesRecursive(dirPath: string): Promise<string[]> {
+  if (!(await pathExists(dirPath))) {
+    return [];
+  }
+  const entries = await readdir(dirPath, { withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await listFilesRecursive(full)));
+    } else if (entry.isFile()) {
+      files.push(full);
+    }
+  }
+  return files.sort();
+}
+
+export async function listDirs(dirPath: string): Promise<string[]> {
+  if (!(await pathExists(dirPath))) {
+    return [];
+  }
+  const entries = await readdir(dirPath, { withFileTypes: true });
+  return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+}
+
+export async function listMarkdownFiles(dirPath: string): Promise<string[]> {
+  if (!(await pathExists(dirPath))) {
+    return [];
+  }
+  const entries = await readdir(dirPath, { withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...(await listMarkdownFiles(full)));
+    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+      files.push(full);
+    }
+  }
+  return files.sort();
+}
+
+export function sha256(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+export function toPosix(filePath: string): string {
+  return filePath.split(path.sep).join("/");
+}
+
+export function relativePosix(root: string, filePath: string): string {
+  return toPosix(path.relative(root, filePath));
+}
+
+export async function copyFileEnsuringDir(from: string, to: string): Promise<void> {
+  await ensureDir(path.dirname(to));
+  await copyFile(from, to);
+}
+
+export async function removeIfExists(filePath: string): Promise<void> {
+  if (await pathExists(filePath)) {
+    await rm(filePath, { recursive: true, force: true });
+  }
+}
+
+export async function isDirectory(filePath: string): Promise<boolean> {
+  try {
+    return (await stat(filePath)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+export const SKIP_DIR_NAMES = new Set([
+  ".git",
+  "node_modules",
+  "dist",
+  "coverage",
+  ".rigswap",
+  ".opencode",
+  ".codex",
+  ".agents",
+]);

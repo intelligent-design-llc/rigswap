@@ -1,0 +1,11 @@
+export { parseClaudeProject } from "./parsers/claude.js";
+export { lintProject, scoreCompatibility } from "./lint.js";
+export { scanProject } from "./engine/scan.js";
+export { planMigration } from "./engine/plan.js";
+export { diffPlan } from "./engine/diff.js";
+export { migratePlan } from "./engine/migrate.js";
+export { verifyProject } from "./engine/verify.js";
+export { rollbackMigration } from "./engine/rollback.js";
+export { runCli } from "./cli.js";
+export { VERSION } from "./version.js";
+export type * from "./types.js";
