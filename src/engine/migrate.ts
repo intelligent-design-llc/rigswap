@@ -2,6 +2,7 @@ import path from "node:path";
 import {
   copyFileEnsuringDir,
   ensureDir,
+  missingAncestors,
   pathExists,
   readTextIfExists,
   sha256,
@@ -45,13 +46,18 @@ export async function migratePlan(
     createdAt: new Date().toISOString(),
     root: plan.root,
     files: [],
+    createdDirs: [],
   };
 
   const written: string[] = [];
+  const createdDirs = new Set<string>();
   for (const file of plan.files) {
     const current = await readTextIfExists(file.absolutePath);
     if (current === file.content) {
       continue;
+    }
+    for (const dir of await missingAncestors(plan.root, file.absolutePath)) {
+      createdDirs.add(path.relative(plan.root, dir));
     }
     const record: BackupManifest["files"][number] = {
       path: file.path,
@@ -63,14 +69,15 @@ export async function migratePlan(
       await writeText(path.join(backupRoot, backupPath), current);
     }
     manifest.files.push(record);
-    await writeText(file.absolutePath, file.content);
+    await writeText(file.absolutePath, file.content, file.mode);
     written.push(file.path);
   }
 
-  await writeText(path.join(backupRoot, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   await writeRunManifest(plan, backupId);
-  await ensureGitignore(plan.root);
+  await recordAndUpdateGitignore(plan.root, backupRoot, manifest);
   await ensureLocalIgnore(plan);
+  manifest.createdDirs = [...createdDirs].sort();
+  await writeText(path.join(backupRoot, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 
   return {
     backupId,
@@ -97,19 +104,35 @@ async function writeRunManifest(plan: MigrationPlan, backupId: string): Promise<
   );
 }
 
-async function ensureGitignore(root: string): Promise<void> {
+async function recordAndUpdateGitignore(
+  root: string,
+  backupRoot: string,
+  manifest: BackupManifest,
+): Promise<void> {
   const gitignorePath = path.join(root, ".gitignore");
-  const current = (await readTextIfExists(gitignorePath)) ?? "";
+  const current = await readTextIfExists(gitignorePath);
+  const baseline = current ?? "";
   const needed = [".rigswap/", "AGENTS.local.md"];
-  let next = current;
+  let next = baseline;
   for (const entry of needed) {
     if (!next.split(/\r?\n/).includes(entry)) {
       next = `${next}${next && !next.endsWith("\n") ? "\n" : ""}${entry}\n`;
     }
   }
-  if (next !== current) {
-    await writeText(gitignorePath, next);
+  if (next === baseline) {
+    return;
   }
+  const record: BackupManifest["files"][number] = {
+    path: ".gitignore",
+    existed: current !== undefined,
+  };
+  if (current !== undefined) {
+    const backupPath = path.join("files", ".gitignore");
+    record.backupPath = backupPath;
+    await writeText(path.join(backupRoot, backupPath), current);
+  }
+  manifest.files.push(record);
+  await writeText(gitignorePath, next);
 }
 
 async function ensureLocalIgnore(plan: MigrationPlan): Promise<void> {

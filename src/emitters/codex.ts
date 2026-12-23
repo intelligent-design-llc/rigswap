@@ -54,7 +54,13 @@ export function emitCodex(ir: ProjectIR, backend: BackendPreset): CodexEmission 
       } else {
         const httpHeaders: Record<string, string> = {};
         const envHttpHeaders: Record<string, string> = {};
+        let bearerTokenEnvVar: string | undefined;
         for (const [key, value] of Object.entries(server.headers)) {
+          const bearerVar = bearerTokenEnvVarFromHeader(key, value);
+          if (bearerVar) {
+            bearerTokenEnvVar = bearerVar;
+            continue;
+          }
           const ref = envVarNameFromRef(value.replace(/^Bearer\s+/i, ""));
           if (ref) {
             envHttpHeaders[key] = ref;
@@ -64,10 +70,11 @@ export function emitCodex(ir: ProjectIR, backend: BackendPreset): CodexEmission 
             envHttpHeaders[key] = placeholderEnvName(server.id, key);
             continue;
           }
-          httpHeaders[key] = value.replace(/\$\{([A-Z0-9_]+)\}/gi, "");
+          httpHeaders[key] = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "");
         }
         mcpServers[server.id] = {
           url: server.url ?? "",
+          ...(bearerTokenEnvVar ? { bearer_token_env_var: bearerTokenEnvVar } : {}),
           ...(Object.keys(httpHeaders).length > 0 ? { http_headers: httpHeaders } : {}),
           ...(Object.keys(envHttpHeaders).length > 0 ? { env_http_headers: envHttpHeaders } : {}),
         };
@@ -111,4 +118,12 @@ export function emitCodex(ir: ProjectIR, backend: BackendPreset): CodexEmission 
   }
 
   return { files, items };
+}
+
+function bearerTokenEnvVarFromHeader(headerName: string, value: string): string | undefined {
+  if (headerName.toLowerCase() !== "authorization") {
+    return undefined;
+  }
+  const match = value.trim().match(/^Bearer\s+\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/i);
+  return match?.[1];
 }

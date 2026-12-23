@@ -1,11 +1,13 @@
 import { createHash } from "node:crypto";
 import {
   access,
+  chmod,
   copyFile,
   mkdir,
   readdir,
   readFile,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -39,9 +41,42 @@ export async function ensureDir(dirPath: string): Promise<void> {
   await mkdir(dirPath, { recursive: true });
 }
 
-export async function writeText(filePath: string, content: string): Promise<void> {
+export async function writeText(filePath: string, content: string, mode?: number): Promise<void> {
   await ensureDir(path.dirname(filePath));
   await writeFile(filePath, content, "utf8");
+  if (mode !== undefined) {
+    await chmod(filePath, mode);
+  }
+}
+
+export async function missingAncestors(root: string, targetPath: string): Promise<string[]> {
+  const resolvedRoot = path.resolve(root);
+  const missing: string[] = [];
+  let current = path.resolve(path.dirname(targetPath));
+  while (current.startsWith(resolvedRoot) && current !== resolvedRoot) {
+    if (await pathExists(current)) {
+      break;
+    }
+    missing.push(current);
+    current = path.dirname(current);
+  }
+  return missing;
+}
+
+export async function removeEmptyDir(dirPath: string): Promise<boolean> {
+  if (!(await pathExists(dirPath))) {
+    return false;
+  }
+  try {
+    const entries = await readdir(dirPath);
+    if (entries.length > 0) {
+      return false;
+    }
+    await rmdir(dirPath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function listFilesRecursive(dirPath: string): Promise<string[]> {

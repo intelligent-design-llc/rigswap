@@ -1,3 +1,4 @@
+import { readdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -56,6 +57,7 @@ export async function parseClaudeProject(options: ParseOptions): Promise<Project
     hooks: [],
     env: {},
     artifacts: [],
+    settingsFiles: [],
   };
 
   if (options.scope === "repo" || options.scope === "all") {
@@ -101,7 +103,6 @@ async function collectInstructions(
   if (!(await isDirectory(dir))) {
     return;
   }
-  const { readdir } = await import("node:fs/promises");
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
@@ -263,6 +264,10 @@ async function collectSettings(
   if (!(await pathExists(filePath))) {
     return;
   }
+  ir.settingsFiles.push({ path: filePath, scope, local });
+  if (local) {
+    return;
+  }
   let parsed: unknown;
   try {
     parsed = await readJsonIfExists(filePath);
@@ -303,8 +308,6 @@ async function collectSettings(
       }
     }
   }
-
-  void local;
 }
 
 async function collectMcpFile(
@@ -474,6 +477,17 @@ function buildInventory(ir: ProjectIR): ArtifactInventoryItem[] {
       kind: "settings",
       scope: "repo",
       summary: `${ir.permissions.allow.length} allow, ${ir.permissions.ask.length} ask, ${ir.permissions.deny.length} deny, ${ir.hooks.length} hook group(s)`,
+    });
+  }
+  for (const settingsFile of ir.settingsFiles) {
+    if (!settingsFile.local) {
+      continue;
+    }
+    items.push({
+      path: displayPath(ir.root, settingsFile.path),
+      kind: "settings-local",
+      scope: settingsFile.scope,
+      summary: "machine-local settings; not merged into shared OpenCode config",
     });
   }
   return items;

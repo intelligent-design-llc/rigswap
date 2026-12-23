@@ -30,7 +30,7 @@ npx rigswap rollback
 
 | Command | What it does |
 |---|---|
-| `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all` |
+| `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
 | `rigswap plan [path]` | Deterministic file plan and unified diff. `--target`, `--backend`, `--preset`, `--json` |
 | `rigswap diff [path]` | Unified diff of planned changes |
 | `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--target`, `--backend`, `--preset`, `--scope` |
