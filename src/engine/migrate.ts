@@ -1,0 +1,138 @@
+import path from "node:path";
+import {
+  copyFileEnsuringDir,
+  ensureDir,
+  pathExists,
+  readTextIfExists,
+  sha256,
+  writeText,
+} from "../fsutil.js";
+import type { BackupManifest, MigrationPlan, RunManifest } from "../types.js";
+import { STATE_DIR, VERSION } from "../version.js";
+import { diffPlan } from "./diff.js";
+
+export interface MigrateResult {
+  backupId?: string;
+  written: string[];
+  unchanged: string[];
+  dryRun: boolean;
+}
+
+export async function migratePlan(
+  plan: MigrationPlan,
+  options: { dryRun: boolean },
+): Promise<MigrateResult> {
+  const diffs = await diffPlan(plan);
+  const changing = diffs.filter((diff) => diff.status !== "unchanged");
+  if (options.dryRun) {
+    return {
+      written: changing.map((diff) => diff.path),
+      unchanged: diffs.filter((diff) => diff.status === "unchanged").map((diff) => diff.path),
+      dryRun: true,
+    };
+  }
+
+  if (changing.length === 0) {
+    return { written: [], unchanged: diffs.map((diff) => diff.path), dryRun: false };
+  }
+
+  const backupId = timestampId();
+  const backupRoot = path.join(plan.root, STATE_DIR, "backups", backupId);
+  await ensureDir(backupRoot);
+
+  const manifest: BackupManifest = {
+    id: backupId,
+    createdAt: new Date().toISOString(),
+    root: plan.root,
+    files: [],
+  };
+
+  const written: string[] = [];
+  for (const file of plan.files) {
+    const current = await readTextIfExists(file.absolutePath);
+    if (current === file.content) {
+      continue;
+    }
+    const record: BackupManifest["files"][number] = {
+      path: file.path,
+      existed: current !== undefined,
+    };
+    if (current !== undefined) {
+      const backupPath = path.join("files", file.path);
+      record.backupPath = backupPath;
+      await writeText(path.join(backupRoot, backupPath), current);
+    }
+    manifest.files.push(record);
+    await writeText(file.absolutePath, file.content);
+    written.push(file.path);
+  }
+
+  await writeText(path.join(backupRoot, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+  await writeRunManifest(plan, backupId);
+  await ensureGitignore(plan.root);
+  await ensureLocalIgnore(plan);
+
+  return {
+    backupId,
+    written,
+    unchanged: diffs.filter((diff) => diff.status === "unchanged").map((diff) => diff.path),
+    dryRun: false,
+  };
+}
+
+async function writeRunManifest(plan: MigrationPlan, backupId: string): Promise<void> {
+  const files: Record<string, string> = {};
+  for (const file of plan.files) {
+    files[file.path] = sha256(file.content);
+  }
+  const manifest: RunManifest = {
+    version: VERSION,
+    lastBackupId: backupId,
+    files,
+    updatedAt: new Date().toISOString(),
+  };
+  await writeText(
+    path.join(plan.root, STATE_DIR, "manifest.json"),
+    `${JSON.stringify(manifest, null, 2)}\n`,
+  );
+}
+
+async function ensureGitignore(root: string): Promise<void> {
+  const gitignorePath = path.join(root, ".gitignore");
+  const current = (await readTextIfExists(gitignorePath)) ?? "";
+  const needed = [".rigswap/", "AGENTS.local.md"];
+  let next = current;
+  for (const entry of needed) {
+    if (!next.split(/\r?\n/).includes(entry)) {
+      next = `${next}${next && !next.endsWith("\n") ? "\n" : ""}${entry}\n`;
+    }
+  }
+  if (next !== current) {
+    await writeText(gitignorePath, next);
+  }
+}
+
+async function ensureLocalIgnore(plan: MigrationPlan): Promise<void> {
+  if (!plan.files.some((file) => file.path.endsWith("AGENTS.local.md"))) {
+    return;
+  }
+  const excludePath = path.join(plan.root, ".git", "info", "exclude");
+  if (!(await pathExists(path.join(plan.root, ".git")))) {
+    return;
+  }
+  await ensureDir(path.dirname(excludePath));
+  const current = (await readTextIfExists(excludePath)) ?? "";
+  if (!current.split(/\r?\n/).includes("AGENTS.local.md")) {
+    await writeText(excludePath, `${current}${current && !current.endsWith("\n") ? "\n" : ""}AGENTS.local.md\n`);
+  }
+}
+
+function timestampId(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
+}
+
+export async function copyBackupFile(from: string, to: string): Promise<void> {
+  await copyFileEnsuringDir(from, to);
+}

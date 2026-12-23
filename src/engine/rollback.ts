@@ -1,0 +1,54 @@
+import path from "node:path";
+import { readdir } from "node:fs/promises";
+import { pathExists, readTextIfExists, removeIfExists, writeText } from "../fsutil.js";
+import type { BackupManifest } from "../types.js";
+import { STATE_DIR } from "../version.js";
+
+export interface RollbackResult {
+  backupId: string;
+  restored: string[];
+  removed: string[];
+}
+
+export async function rollbackMigration(root: string, backupId?: string): Promise<RollbackResult> {
+  const resolved = path.resolve(root);
+  const id = backupId ?? (await latestBackupId(resolved));
+  if (!id) {
+    throw new Error("No rigswap backups found in .rigswap/backups/.");
+  }
+  const backupRoot = path.join(resolved, STATE_DIR, "backups", id);
+  const manifestText = await readTextIfExists(path.join(backupRoot, "manifest.json"));
+  if (!manifestText) {
+    throw new Error(`Backup ${id} is missing manifest.json.`);
+  }
+  const manifest = JSON.parse(manifestText) as BackupManifest;
+  const restored: string[] = [];
+  const removed: string[] = [];
+
+  for (const file of [...manifest.files].reverse()) {
+    const target = path.join(resolved, file.path);
+    if (file.existed && file.backupPath) {
+      const previous = await readTextIfExists(path.join(backupRoot, file.backupPath));
+      if (previous === undefined) {
+        throw new Error(`Backup ${id} is missing ${file.backupPath}.`);
+      }
+      await writeText(target, previous);
+      restored.push(file.path);
+    } else {
+      await removeIfExists(target);
+      removed.push(file.path);
+    }
+  }
+
+  return { backupId: id, restored, removed };
+}
+
+async function latestBackupId(root: string): Promise<string | undefined> {
+  const backupsDir = path.join(root, STATE_DIR, "backups");
+  if (!(await pathExists(backupsDir))) {
+    return undefined;
+  }
+  const entries = await readdir(backupsDir, { withFileTypes: true });
+  const ids = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  return ids.at(-1);
+}

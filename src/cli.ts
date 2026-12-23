@@ -1,0 +1,260 @@
+#!/usr/bin/env node
+import path from "node:path";
+import { Command } from "commander";
+import { diffPlan } from "./engine/diff.js";
+import { migratePlan } from "./engine/migrate.js";
+import { parseBackend, parsePreset, parseScope } from "./engine/options.js";
+import { planMigration } from "./engine/plan.js";
+import { rollbackMigration } from "./engine/rollback.js";
+import { scanProject } from "./engine/scan.js";
+import { verifyProject } from "./engine/verify.js";
+import { formatDiffs, formatFindings, formatPlan, formatScan, jsonDump } from "./report.js";
+import type { BackendId, PresetId, Scope } from "./types.js";
+import { VERSION } from "./version.js";
+
+interface SharedFlags {
+  scope?: string;
+  json?: boolean;
+  target?: string;
+  backend?: string;
+  preset?: string;
+  endpoint?: string;
+  dryRun?: boolean;
+  yes?: boolean;
+  strict?: boolean;
+}
+
+export async function runCli(argv = process.argv): Promise<number> {
+  const program = new Command();
+  program
+    .name("rigswap")
+    .description("Migrate Claude Code setups into portable open-source harnesses.")
+    .version(VERSION)
+    .showHelpAfterError();
+
+  program
+    .command("scan")
+    .argument("[path]", "project path", ".")
+    .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--json", "print JSON")
+    .option("--strict", "exit 3 when warnings are present")
+    .action(async (targetPath: string, flags: SharedFlags) => {
+      const scan = await scanProject(targetPath, parseScope(flags.scope));
+      if (flags.json) {
+        process.stdout.write(
+          jsonDump({
+            root: scan.root,
+            scope: scan.scope,
+            score: scan.score,
+            artifacts: scan.ir.artifacts,
+            findings: scan.findings,
+          }),
+        );
+      } else {
+        process.stdout.write(formatScan(scan));
+      }
+      process.exitCode = exitForFindings(scan.findings, Boolean(flags.strict));
+    });
+
+  program
+    .command("plan")
+    .argument("[path]", "project path", ".")
+    .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm")
+    .option("--backend <backend>", "llama-swap | ollama | vllm | openrouter | venice | custom", "llama-swap")
+    .option("--preset <preset>", "opencode-litellm | codex-local | portable-all", "portable-all")
+    .option("--endpoint <url>", "custom OpenAI-compatible base URL")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags) => {
+      const scan = await scanProject(targetPath, parseScope(flags.scope));
+      const plan = await planMigration(scan, planOptions(flags));
+      const diffs = await diffPlan(plan);
+      if (flags.json) {
+        process.stdout.write(jsonDump({ plan: summarizePlan(plan), diffs }));
+      } else {
+        process.stdout.write(formatPlan(plan));
+        process.stdout.write("\n");
+        process.stdout.write(formatDiffs(diffs));
+      }
+    });
+
+  program
+    .command("diff")
+    .argument("[path]", "project path", ".")
+    .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm")
+    .option("--backend <backend>", "backend preset", "llama-swap")
+    .option("--preset <preset>", "migration preset", "portable-all")
+    .option("--endpoint <url>", "custom OpenAI-compatible base URL")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags) => {
+      const scan = await scanProject(targetPath, parseScope(flags.scope));
+      const plan = await planMigration(scan, planOptions(flags));
+      const diffs = await diffPlan(plan);
+      if (flags.json) {
+        process.stdout.write(jsonDump(diffs));
+      } else {
+        process.stdout.write(formatDiffs(diffs));
+      }
+    });
+
+  program
+    .command("migrate")
+    .argument("[path]", "project path", ".")
+    .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm")
+    .option("--backend <backend>", "backend preset", "llama-swap")
+    .option("--preset <preset>", "migration preset", "portable-all")
+    .option("--endpoint <url>", "custom OpenAI-compatible base URL")
+    .option("--dry-run", "preview writes without changing disk")
+    .option("--yes", "apply without prompting")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags) => {
+      if (!flags.dryRun && !flags.yes) {
+        throw new UsageError("Refusing to migrate without --yes or --dry-run.");
+      }
+      const scan = await scanProject(targetPath, parseScope(flags.scope));
+      const plan = await planMigration(scan, planOptions(flags));
+      const result = await migratePlan(plan, { dryRun: Boolean(flags.dryRun) });
+      if (flags.json) {
+        process.stdout.write(jsonDump(result));
+      } else if (result.dryRun) {
+        process.stdout.write(`Dry run: ${result.written.length} file(s) would change.\n`);
+        for (const file of result.written) {
+          process.stdout.write(`  ${file}\n`);
+        }
+      } else if (result.written.length === 0) {
+        process.stdout.write("Already up to date. No files written.\n");
+      } else {
+        process.stdout.write(
+          `Backup: .rigswap/backups/${result.backupId}/ | Manifest: .rigswap/manifest.json\n`,
+        );
+        process.stdout.write(`Wrote ${result.written.length} file(s).\n`);
+        process.stdout.write("Next: review generated plugin stubs, then run `rigswap verify`.\n");
+      }
+    });
+
+  program
+    .command("verify")
+    .argument("[path]", "project path", ".")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags) => {
+      const result = await verifyProject(targetPath);
+      if (flags.json) {
+        process.stdout.write(jsonDump(result));
+      } else if (result.ok) {
+        process.stdout.write("Verify passed: generated files parse and no plaintext secrets were found.\n");
+        if (result.findings.length > 0) {
+          process.stdout.write(formatFindings(result.findings));
+        }
+      } else {
+        process.stdout.write("Verify failed.\n");
+        process.stdout.write(formatFindings(result.findings));
+      }
+      process.exitCode = result.ok ? 0 : 1;
+    });
+
+  program
+    .command("rollback")
+    .argument("[backup-id]", "backup id under .rigswap/backups/")
+    .option("--path <path>", "project path", ".")
+    .option("--json", "print JSON")
+    .action(async (backupId: string | undefined, flags: SharedFlags & { path?: string }) => {
+      const root = flags.path ?? ".";
+      const looksLikePath = backupId !== undefined && (backupId.includes("/") || backupId.includes("\\") || backupId === ".");
+      const result = await rollbackMigration(
+        looksLikePath ? backupId : root,
+        looksLikePath ? undefined : backupId,
+      );
+      if (flags.json) {
+        process.stdout.write(jsonDump(result));
+      } else {
+        process.stdout.write(`Rolled back ${result.backupId}.\n`);
+        for (const file of result.restored) {
+          process.stdout.write(`  restored ${file}\n`);
+        }
+        for (const file of result.removed) {
+          process.stdout.write(`  removed ${file}\n`);
+        }
+      }
+    });
+
+  program.action(async () => {
+    const scan = await scanProject(".", "repo");
+    process.stdout.write(formatScan(scan));
+    process.stdout.write("Run `rigswap plan` to preview a migration, or `rigswap migrate --yes` to apply.\n");
+  });
+
+  try {
+    await program.parseAsync(argv);
+    return typeof process.exitCode === "number" ? process.exitCode : 0;
+  } catch (error) {
+    if (error instanceof UsageError) {
+      process.stderr.write(`${error.message}\n`);
+      return 2;
+    }
+    const message = error instanceof Error ? error.message : String(error);
+    if (/Invalid --/.test(message) || /too many arguments|unknown option/i.test(message)) {
+      process.stderr.write(`${message}\n`);
+      return 2;
+    }
+    process.stderr.write(`${message}\n`);
+    return 1;
+  }
+}
+
+class UsageError extends Error {}
+
+function planOptions(flags: SharedFlags): {
+  preset: PresetId;
+  backend: BackendId;
+  target?: string;
+  endpoint?: string;
+} {
+  const options: {
+    preset: PresetId;
+    backend: BackendId;
+    target?: string;
+    endpoint?: string;
+  } = {
+    preset: parsePreset(flags.preset),
+    backend: parseBackend(flags.backend),
+  };
+  if (flags.target) options.target = flags.target;
+  if (flags.endpoint) options.endpoint = flags.endpoint;
+  return options;
+}
+
+function exitForFindings(findings: { severity: string }[], strict: boolean): number {
+  if (findings.some((finding) => finding.severity === "error")) {
+    return 1;
+  }
+  if (strict && findings.some((finding) => finding.severity === "warning")) {
+    return 3;
+  }
+  return 0;
+}
+
+function summarizePlan(plan: Awaited<ReturnType<typeof planMigration>>) {
+  return {
+    root: plan.root,
+    preset: plan.preset,
+    backend: plan.backend,
+    targets: plan.targets,
+    score: plan.score,
+    items: plan.items,
+    files: plan.files.map((file) => ({
+      path: file.path,
+      fidelity: file.fidelity,
+      source: file.source,
+      reason: file.reason,
+    })),
+    findings: plan.findings,
+  };
+}
+
+const entry = process.argv[1] ? path.basename(process.argv[1]) : "";
+if (entry === "cli.js" || entry === "cli.ts" || entry === "rigswap") {
+  const code = await runCli(process.argv);
+  process.exit(code);
+}
