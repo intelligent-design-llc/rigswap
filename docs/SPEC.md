@@ -82,7 +82,7 @@ Backends: `llama-swap` (`:8081/v1`), Ollama (`:11434/v1`), vLLM (`:8000/v1`), Op
 | `rigswap diff [path]` | No |
 | `rigswap migrate [path]` | Yes, additive + backup |
 | `rigswap verify [path]` | No |
-| `rigswap rollback [backup-id]` | Yes, restore |
+| `rigswap rollback [backup-id]` | Yes, restore and prune the used snapshot |
 
 Flags: `--scope repo\|global\|all`, `--target <csv>`, `--backend`, `--preset`, `--endpoint`, `--json`, `--dry-run`, `--yes`, `--strict`.
 
@@ -114,7 +114,7 @@ v0.1 ships repo-scope migration plus `--scope` discovery, OpenCode V2-shaped `op
 ## 6. Lint
 
 - malformed YAML frontmatter
-- Claude `@path` imports
+- Claude `@path` imports (scan and plan warn that they are Claude-specific and should be reviewed or inlined)
 - machine-local `.claude/settings.local.json` (inventoried, not merged into shared `opencode.json`)
 - `paths` vs `globs`
 - instruction files > 128 KB

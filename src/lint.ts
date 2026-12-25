@@ -1,4 +1,5 @@
 import { findSecretsInObject, findSecretsInText, redactSecrets } from "./secrets.js";
+import { stripFencedCodeBlocks } from "./markdown.js";
 import { INSTRUCTION_SIZE_LIMIT_BYTES } from "./version.js";
 import type { LintFinding, ProjectIR } from "./types.js";
 import { pathExists, readJsonIfExists, readTextIfExists } from "./fsutil.js";
@@ -16,12 +17,12 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
         hint: "Split durable rules into AGENTS.md sections or path-scoped files so local models keep a usable context window.",
       });
     }
-    if (/(^|\s)@([A-Za-z0-9_./-]+\.[A-Za-z0-9]+|[A-Za-z0-9_./-]+\/[A-Za-z0-9_./-]+)/m.test(doc.content)) {
+    if (hasClaudeAtImport(doc.content)) {
       findings.push({
         id: "claude-at-import",
         severity: "warning",
         path: doc.source.path,
-        message: "Claude `@path` imports are Claude-specific and are not portable.",
+        message: "Claude `@path` imports are Claude-specific and should be reviewed or inlined.",
         hint: "Inline the imported file into AGENTS.md or replace the `@` import with a normal Markdown link.",
       });
     }
@@ -185,6 +186,13 @@ export function scoreCompatibility(ir: ProjectIR, findings: LintFinding[]): numb
   if (ir.agents.length > 0) score -= 2;
   if (ir.instructions.some((doc) => doc.local)) score -= 2;
   return Math.max(0, Math.min(100, score));
+}
+
+const CLAUDE_AT_IMPORT =
+  /(^|[^A-Za-z0-9._%+-])@((?:\.{1,2}\/)?(?:[A-Za-z0-9._-]+\/)+[A-Za-z0-9._~/-]*|[A-Za-z0-9._-]+\.[A-Za-z0-9]+)/m;
+
+export function hasClaudeAtImport(content: string): boolean {
+  return CLAUDE_AT_IMPORT.test(stripFencedCodeBlocks(content));
 }
 
 function secretFindings(filePath: string, text: string): LintFinding[] {

@@ -1,6 +1,6 @@
 {
   "name": "rigswap",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Migrate Claude Code setups into portable open-source harnesses and plug-and-play model routing.",
   "type": "module",
   "license": "MIT",

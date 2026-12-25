@@ -166,7 +166,12 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("rollback")
     .argument("[backup-id]", "backup id under .rigswap/backups/")
     .option("--path <path>", "project path", ".")
+    .option("-y, --yes", "apply without prompting")
     .option("--json", "print JSON")
+    .addHelpText(
+      "after",
+      "\nRestores the latest snapshot (or [backup-id]), then removes that backup. If no snapshots remain, `.rigswap/` is pruned so the working tree is clean.\n",
+    )
     .action(async (backupId: string | undefined, flags: SharedFlags & { path?: string }) => {
       const root = flags.path ?? ".";
       const looksLikePath = backupId !== undefined && (backupId.includes("/") || backupId.includes("\\") || backupId === ".");

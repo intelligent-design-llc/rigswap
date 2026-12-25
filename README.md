@@ -23,7 +23,7 @@ npx rigswap verify
 Rollback from the timestamped snapshot in `.rigswap/backups/`:
 
 ```bash
-npx rigswap rollback
+npx rigswap rollback --yes
 ```
 
 ## Commands
@@ -35,7 +35,7 @@ npx rigswap rollback
 | `rigswap diff [path]` | Unified diff of planned changes |
 | `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--target`, `--backend`, `--preset`, `--scope` |
 | `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter and checks that emitted files contain no plaintext secrets |
-| `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` |
+| `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. `--yes` / `-y`, `--path` |
 
 `migrate` is non-destructive toward Claude sources: `CLAUDE.md`, `.claude/`, and `.mcp.json` stay in place. Re-running `migrate` is idempotent.
 
@@ -83,6 +83,7 @@ Generated configs reference environment variables only (`{env:VAR}`, `os.environ
 - `globs:` vs `paths:` rule mismatches
 - instruction files larger than 128 KB
 - Claude hooks that need a JS/TS plugin
+- Claude `@path` imports that should be reviewed or inlined
 - plaintext secrets and tokens
 
 ## State

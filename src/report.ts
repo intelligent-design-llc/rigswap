@@ -34,6 +34,12 @@ export function formatPlan(plan: MigrationPlan): string {
     lines.push(`  [${item.fidelity.toUpperCase()}] ${item.source} -> ${item.destination}`);
     lines.push(`           ${item.notes}`);
   }
+  if (plan.findings.length > 0) {
+    lines.push("", "Warnings:");
+    for (const finding of plan.findings) {
+      lines.push(formatFinding(finding));
+    }
+  }
   lines.push("", "Files:");
   for (const file of plan.files) {
     lines.push(`  ${file.path}`);
