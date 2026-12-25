@@ -1,5 +1,6 @@
 import path from "node:path";
 import { isSimpleDirGlob } from "../mappers.js";
+import { demoteMarkdownHeadings } from "../markdown.js";
 import type { InstructionDoc, PlanItem, PlannedFile, ProjectIR, RuleDoc } from "../types.js";
 import { MANAGED_END, MANAGED_START } from "../version.js";
 
@@ -142,7 +143,7 @@ function renderAgentsMd(input: {
     parts.push("## Rules");
     for (const rule of input.rules) {
       const scope = rule.paths.length > 0 ? ` (${rule.paths.join(", ")})` : "";
-      parts.push(`### ${rule.name}${scope}`, rule.body.trim(), "");
+      parts.push(`### ${rule.name}${scope}`, demoteMarkdownHeadings(rule.body.trim()), "");
     }
   }
   parts.push(MANAGED_END, "");

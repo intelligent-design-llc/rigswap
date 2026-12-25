@@ -63,7 +63,7 @@ describe("P0 install packaging", () => {
       bin: Record<string, string>;
       version: string;
     };
-    expect(pkg.version).toBe("0.1.1");
+    expect(pkg.version).toBe("0.1.2");
     expect(pkg.bin.rigswap).toBe("./dist/cli.js");
     expect(pkg.scripts.prepare).toMatch(/build/);
     expect(pkg.scripts.prepublishOnly).toMatch(/build/);
@@ -181,6 +181,40 @@ describe("P0 Codex Bearer auth", () => {
   });
 });
 
+describe("v0.1.2 rollback --yes cleanup", () => {
+  it("accepts --yes/-y and leaves git status empty after migrate --yes", async () => {
+    const help = await capture(["rollback", "--help"]);
+    expect(help.stdout).toMatch(/--yes/);
+    expect(help.stdout).toMatch(/-y/);
+
+    const root = await mkTemp("rigswap-rollback-clean-");
+    dirs.push(root);
+    await writeFile(path.join(root, "CLAUDE.md"), "# Demo app\n\nKeep the tree portable.\n");
+    await git(root, ["init"]);
+    await git(root, ["config", "user.email", "rigswap@example.com"]);
+    await git(root, ["config", "user.name", "rigswap"]);
+    await git(root, ["add", "-A"]);
+    await git(root, ["commit", "-m", "init"]);
+    expect((await git(root, ["status", "--short"])).trim()).toBe("");
+
+    const migrated = await capture(["migrate", root, "--yes"]);
+    expect(migrated.code).toBe(0);
+
+    const rolled = await capture(["rollback", "--path", root, "--yes"]);
+    expect(rolled.code).toBe(0);
+    expect(rolled.stderr).not.toMatch(/unknown option/i);
+    expect((await git(root, ["status", "--short"])).trim()).toBe("");
+    await expect(stat(path.join(root, ".rigswap"))).rejects.toThrow();
+
+    const migratedAgain = await capture(["migrate", root, "--yes"]);
+    expect(migratedAgain.code).toBe(0);
+    const rolledShort = await capture(["rollback", "--path", root, "-y"]);
+    expect(rolledShort.code).toBe(0);
+    expect((await git(root, ["status", "--short"])).trim()).toBe("");
+    await expect(stat(path.join(root, ".rigswap"))).rejects.toThrow();
+  });
+});
+
 describe("P1 rollback cleanup", () => {
   it("restores gitignore, prunes empty generated dirs, and leaves git status clean", async () => {
     const root = await copyFixture("claude-repo");
@@ -256,6 +290,38 @@ describe("P1 malformed skill frontmatter", () => {
   });
 });
 
+describe("v0.1.2 AGENTS.md rule heading demotion", () => {
+  it("demotes inlined rule headings and keeps a single H1 in AGENTS.md", async () => {
+    const root = await copyFixture("claude-repo");
+    dirs.push(root);
+    await writeFile(
+      path.join(root, ".claude", "rules", "api.md"),
+      [
+        "# API Handler Rules",
+        "",
+        "Keep handlers thin.",
+        "",
+        "## Subheading",
+        "",
+        "```md",
+        "# not a heading",
+        "## also not a heading",
+        "```",
+        "",
+      ].join("\n"),
+    );
+    const plan = await planned(root);
+    const agents = plan.files.find((file) => file.path === "AGENTS.md")?.content ?? "";
+    expect(countAtxH1OutsideFences(agents)).toBe(1);
+    expect(agents).toContain("### api");
+    expect(agents).toContain("#### API Handler Rules");
+    expect(agents).toContain("##### Subheading");
+    expect(agents).not.toMatch(/^# API Handler Rules$/m);
+    expect(agents).not.toMatch(/^## Subheading$/m);
+    expect(agents).toContain("```md\n# not a heading\n## also not a heading\n```");
+  });
+});
+
 describe("P1 AGENTS.md and command hygiene", () => {
   it("does not duplicate an existing H1 and keeps rule headings tight", async () => {
     const root = await copyFixture("claude-repo");
@@ -276,6 +342,57 @@ describe("P1 AGENTS.md and command hygiene", () => {
     await writeFile(path.join(root, "CLAUDE.md"), "# Demo app\n\nSee @docs/setup.md for details.\n");
     const scan = await scanProject(root, "repo");
     expect(scan.findings.some((finding) => finding.id === "claude-at-import")).toBe(true);
+  });
+
+  it("surfaces Claude @path import warnings in scan and plan without email false positives", async () => {
+    const root = await copyFixture("claude-repo");
+    dirs.push(root);
+    await writeFile(
+      path.join(root, "CLAUDE.md"),
+      [
+        "# Demo app",
+        "",
+        "See @docs/architecture.md for details.",
+        "Contact user@example.com for access.",
+        "",
+        "```md",
+        "@docs/fenced.md",
+        "```",
+        "",
+      ].join("\n"),
+    );
+    await writeFile(
+      path.join(root, "CLAUDE.local.md"),
+      "Local notes mention @docs/local-notes.md and nobody@example.com.\n",
+    );
+
+    const scan = await scanProject(root, "repo");
+    const importFindings = scan.findings.filter((finding) => finding.id === "claude-at-import");
+    expect(importFindings.some((finding) => finding.path.endsWith("CLAUDE.md"))).toBe(true);
+    expect(importFindings.some((finding) => finding.path.endsWith("CLAUDE.local.md"))).toBe(true);
+    expect(importFindings.every((finding) => /claude-specific/i.test(finding.message))).toBe(true);
+    expect(importFindings.every((finding) => /review|inline/i.test(`${finding.message} ${finding.hint ?? ""}`))).toBe(true);
+
+    const scanCli = await capture(["scan", root]);
+    expect(scanCli.stdout).toMatch(/`@path` imports are Claude-specific/i);
+    expect(scanCli.stdout).toMatch(/review|inline/i);
+
+    const plan = await planMigration(scan, { preset: "portable-all", backend: "llama-swap" });
+    expect(plan.findings.some((finding) => finding.id === "claude-at-import")).toBe(true);
+    const planCli = await capture(["plan", root]);
+    expect(planCli.stdout).toMatch(/`@path` imports are Claude-specific/i);
+    expect(planCli.stdout).toMatch(/review|inline/i);
+
+    const emailOnly = await copyFixture("claude-repo");
+    dirs.push(emailOnly);
+    await writeFile(path.join(emailOnly, "CLAUDE.md"), "# Demo app\n\nContact user@example.com for access.\n");
+    await writeFile(path.join(emailOnly, "CLAUDE.local.md"), "Ping nobody@example.com.\n");
+    const emailScan = await scanProject(emailOnly, "repo");
+    expect(emailScan.findings.some((finding) => finding.id === "claude-at-import")).toBe(false);
+    const emailScanCli = await capture(["scan", emailOnly]);
+    expect(emailScanCli.stdout).not.toMatch(/`@path` imports are Claude-specific/i);
+    const emailPlanCli = await capture(["plan", emailOnly]);
+    expect(emailPlanCli.stdout).not.toMatch(/`@path` imports are Claude-specific/i);
   });
 
   it("rewrites or warns about stale .claude/rules references in commands", async () => {
@@ -336,6 +453,28 @@ describe("P2 gitignore, local settings, and help", () => {
     expect(topHelp.stdout).toMatch(/\b1\b/);
   });
 });
+
+function countAtxH1OutsideFences(markdown: string): number {
+  let fence: { marker: string; length: number } | undefined;
+  let count = 0;
+  for (const line of markdown.split("\n")) {
+    const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      if (fenceMatch && fenceMatch[1]?.[0] === fence.marker && (fenceMatch[1]?.length ?? 0) >= fence.length) {
+        fence = undefined;
+      }
+      continue;
+    }
+    if (fenceMatch?.[1]) {
+      fence = { marker: fenceMatch[1][0] ?? "`", length: fenceMatch[1].length };
+      continue;
+    }
+    if (/^ {0,3}#(?:\s|$)/.test(line)) {
+      count += 1;
+    }
+  }
+  return count;
+}
 
 async function mkTemp(prefix: string): Promise<string> {
   return mkdtemp(path.join(os.tmpdir(), prefix));
