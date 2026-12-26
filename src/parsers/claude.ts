@@ -19,6 +19,7 @@ import {
   SKIP_DIR_NAMES,
 } from "../fsutil.js";
 import { detectTier } from "../mappers.js";
+import { parseClaudeToolList } from "../tools.js";
 import type {
   AgentDoc,
   ArtifactInventoryItem,
@@ -33,6 +34,7 @@ import type {
   Scope,
   SkillDoc,
   SourceRef,
+  UnconvertedFeature,
 } from "../types.js";
 
 export interface ParseOptions {
@@ -46,6 +48,7 @@ export async function parseClaudeProject(options: ParseOptions): Promise<Project
   const homeDir = options.homeDir ?? os.homedir();
   const ir: ProjectIR = {
     root,
+    homeDir,
     scope: options.scope,
     instructions: [],
     rules: [],
@@ -58,13 +61,15 @@ export async function parseClaudeProject(options: ParseOptions): Promise<Project
     env: {},
     artifacts: [],
     settingsFiles: [],
+    unconverted: [],
   };
 
   if (options.scope === "repo" || options.scope === "all") {
     await parseRepoScope(ir, root);
+    await collectClaudeJsonMcps(ir, path.join(homeDir, ".claude.json"), root, "repo");
   }
   if (options.scope === "global" || options.scope === "all") {
-    await parseGlobalScope(ir, homeDir);
+    await parseGlobalScope(ir, homeDir, root);
   }
 
   ir.artifacts = buildInventory(ir);
@@ -75,9 +80,10 @@ async function parseRepoScope(ir: ProjectIR, root: string): Promise<void> {
   await collectInstructions(ir, root, root, "repo");
   await collectClaudeDir(ir, path.join(root, ".claude"), root, "repo");
   await collectMcpFile(ir, path.join(root, ".mcp.json"), "repo");
+  await collectUnconvertedClaudeDirs(ir, path.join(root, ".claude"));
 }
 
-async function parseGlobalScope(ir: ProjectIR, homeDir: string): Promise<void> {
+async function parseGlobalScope(ir: ProjectIR, homeDir: string, root: string): Promise<void> {
   const claudeHome = path.join(homeDir, ".claude");
   const globalClaudeMd = path.join(claudeHome, "CLAUDE.md");
   const content = await readTextIfExists(globalClaudeMd);
@@ -91,7 +97,8 @@ async function parseGlobalScope(ir: ProjectIR, homeDir: string): Promise<void> {
     });
   }
   await collectClaudeDir(ir, claudeHome, claudeHome, "global");
-  await collectMcpFile(ir, path.join(homeDir, ".claude.json"), "global");
+  await collectClaudeJsonMcps(ir, path.join(homeDir, ".claude.json"), root, "global");
+  await collectUnconvertedHomeFeatures(ir, homeDir);
 }
 
 async function collectInstructions(
@@ -186,9 +193,13 @@ async function collectCommands(
     const description = asString(parsed.data.description);
     const model = asString(parsed.data.model);
     const agent = asString(parsed.data.agent);
+    const allowedTools = asString(parsed.data["allowed-tools"]);
+    const argumentHint = asString(parsed.data["argument-hint"]);
     if (description) command.description = description;
     if (model) command.model = model;
     if (agent) command.agent = agent;
+    if (allowedTools) command.allowedTools = allowedTools;
+    if (argumentHint) command.argumentHint = argumentHint;
     if (parsed.error) command.frontmatterError = parsed.error;
     ir.commands.push(command);
   }
@@ -246,10 +257,11 @@ async function collectAgents(
     };
     const description = asString(parsed.data.description);
     const model = asString(parsed.data.model);
-    const tools = asStringArray(parsed.data.tools);
+    const tools = parseClaudeToolList(parsed.data.tools);
     if (description) agent.description = description;
     if (model) agent.model = model;
     if (tools.length > 0) agent.tools = tools;
+    if (parsed.data.mcpServers !== undefined) agent.mcpServers = parsed.data.mcpServers;
     if (parsed.error) agent.frontmatterError = parsed.error;
     ir.agents.push(agent);
   }
@@ -308,6 +320,8 @@ async function collectSettings(
       }
     }
   }
+
+  collectSettingsUnconverted(ir, settings, filePath);
 }
 
 async function collectMcpFile(
@@ -327,7 +341,75 @@ async function collectMcpFile(
   if (!parsed || typeof parsed !== "object") {
     return;
   }
+  ingestMcpServers(ir, parsed as Record<string, unknown>, { path: filePath, scope });
+}
+
+async function collectClaudeJsonMcps(
+  ir: ProjectIR,
+  filePath: string,
+  repoRoot: string,
+  mode: "repo" | "global",
+): Promise<void> {
+  if (!(await pathExists(filePath))) {
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = await readJsonIfExists(filePath);
+  } catch {
+    return;
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return;
+  }
   const root = parsed as Record<string, unknown>;
+  if (mode === "global") {
+    ingestMcpServers(ir, root, { path: filePath, scope: "global" });
+  }
+  const projects = root.projects;
+  if (!projects || typeof projects !== "object" || Array.isArray(projects)) {
+    return;
+  }
+  const projectEntry = findProjectMcpBlock(projects as Record<string, unknown>, repoRoot);
+  if (projectEntry) {
+    ingestMcpServers(ir, projectEntry, { path: filePath, scope: "repo" });
+  }
+}
+
+function findProjectMcpBlock(
+  projects: Record<string, unknown>,
+  repoRoot: string,
+): Record<string, unknown> | undefined {
+  const candidates = projectPathCandidates(repoRoot);
+  for (const [key, value] of Object.entries(projects)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      continue;
+    }
+    if (candidates.has(normalizeProjectPath(key))) {
+      return value as Record<string, unknown>;
+    }
+  }
+  return undefined;
+}
+
+function projectPathCandidates(repoRoot: string): Set<string> {
+  const resolved = path.resolve(repoRoot);
+  return new Set([
+    normalizeProjectPath(repoRoot),
+    normalizeProjectPath(resolved),
+    normalizeProjectPath(`${resolved}${path.sep}`),
+  ]);
+}
+
+function normalizeProjectPath(value: string): string {
+  return path.resolve(value).replace(/[\\/]+$/, "");
+}
+
+function ingestMcpServers(
+  ir: ProjectIR,
+  root: Record<string, unknown>,
+  source: SourceRef,
+): void {
   const servers = (root.mcpServers ?? root.mcp_servers) as Record<string, unknown> | undefined;
   if (!servers || typeof servers !== "object") {
     return;
@@ -336,7 +418,10 @@ async function collectMcpFile(
     if (!raw || typeof raw !== "object") {
       continue;
     }
-    ir.mcpServers.push(parseMcpServer(id, raw as Record<string, unknown>, { path: filePath, scope }));
+    if (ir.mcpServers.some((server) => server.id === id && server.source.path === source.path)) {
+      continue;
+    }
+    ir.mcpServers.push(parseMcpServer(id, raw as Record<string, unknown>, source));
   }
 }
 
@@ -356,7 +441,85 @@ function parseMcpServer(id: string, raw: Record<string, unknown>, source: Source
   };
   if (command) server.command = command;
   if (url) server.url = url;
+  const cwd = asString(raw.cwd);
+  if (cwd) server.cwd = cwd;
+  if (raw.oauth !== undefined) server.oauth = raw.oauth;
   return server;
+}
+
+function collectSettingsUnconverted(
+  ir: ProjectIR,
+  settings: Record<string, unknown>,
+  filePath: string,
+): void {
+  if (settings.env && typeof settings.env === "object" && Object.keys(settings.env as object).length > 0) {
+    pushUnconverted(ir, {
+      id: "unconverted-settings-env",
+      path: filePath,
+      message: "Claude `settings.env` is not copied into OpenCode config.",
+      hint: "Export those variables in the shell or a local env file after migration.",
+    });
+  }
+  if (settings.permissions && typeof settings.permissions === "object") {
+    const defaultMode = asString((settings.permissions as Record<string, unknown>).defaultMode);
+    if (defaultMode) {
+      pushUnconverted(ir, {
+        id: "unconverted-default-mode",
+        path: filePath,
+        message: `Claude permission defaultMode \`${defaultMode}\` has no OpenCode equivalent.`,
+        hint: "Review OpenCode permission defaults after migration.",
+      });
+    }
+  }
+  if (settings.outputStyle !== undefined || settings.outputStyles !== undefined) {
+    pushUnconverted(ir, {
+      id: "unconverted-output-style",
+      path: filePath,
+      message: "Claude output styles cannot be losslessly converted.",
+      hint: "Port the selected output style into AGENTS.md or an OpenCode agent prompt.",
+    });
+  }
+  if (
+    settings.enabledPlugins !== undefined ||
+    settings.extraKnownMarketplaces !== undefined ||
+    settings.plugins !== undefined
+  ) {
+    pushUnconverted(ir, {
+      id: "unconverted-plugins",
+      path: filePath,
+      message: "Claude plugins or marketplaces cannot be losslessly converted.",
+      hint: "Reinstall equivalent OpenCode plugins after migration.",
+    });
+  }
+}
+
+async function collectUnconvertedHomeFeatures(ir: ProjectIR, homeDir: string): Promise<void> {
+  await collectUnconvertedClaudeDirs(ir, path.join(homeDir, ".claude"));
+}
+
+async function collectUnconvertedClaudeDirs(ir: ProjectIR, claudeDir: string): Promise<void> {
+  const pluginDir = path.join(claudeDir, "plugins");
+  if (await pathExists(pluginDir)) {
+    pushUnconverted(ir, {
+      id: "unconverted-plugins",
+      path: pluginDir,
+      message: "Claude plugins or marketplaces cannot be losslessly converted.",
+      hint: "Reinstall equivalent OpenCode plugins after migration.",
+    });
+  }
+  const stylesDir = path.join(claudeDir, "output-styles");
+  if (await pathExists(stylesDir)) {
+    pushUnconverted(ir, {
+      id: "unconverted-output-style",
+      path: stylesDir,
+      message: "Claude output styles cannot be losslessly converted.",
+      hint: "Port the selected output style into AGENTS.md or an OpenCode agent prompt.",
+    });
+  }
+}
+
+function pushUnconverted(ir: ProjectIR, feature: UnconvertedFeature): void {
+  ir.unconverted.push(feature);
 }
 
 function detectTransport(

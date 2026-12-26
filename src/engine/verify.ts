@@ -1,10 +1,15 @@
+import { execFile } from "node:child_process";
 import path from "node:path";
+import { promisify } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { parseFrontmatter } from "../frontmatter.js";
 import { listFilesRecursive, pathExists, readTextIfExists } from "../fsutil.js";
+import { detectOpenCodeVersion } from "../opencode-version.js";
 import { findSecretsInText, looksLikeSecretValue } from "../secrets.js";
-import type { LintFinding } from "../types.js";
+import type { LintFinding, OpenCodeVersion, OpenCodeVersionRequest } from "../types.js";
+
+const execFileAsync = promisify(execFile);
 
 export interface VerifyResult {
   ok: boolean;
@@ -19,7 +24,10 @@ const GENERATED_CANDIDATES = [
   "llama-swap.yaml",
 ];
 
-export async function verifyProject(root: string): Promise<VerifyResult> {
+export async function verifyProject(
+  root: string,
+  options: { opencodeVersion?: OpenCodeVersionRequest; pathEnv?: string } = {},
+): Promise<VerifyResult> {
   const findings: LintFinding[] = [];
   const resolved = path.resolve(root);
 
@@ -59,8 +67,88 @@ export async function verifyProject(root: string): Promise<VerifyResult> {
     }
   }
 
+  findings.push(...(await verifyWithOpenCode(resolved, options)));
+
   const ok = findings.every((finding) => finding.severity !== "error");
   return { ok, findings };
+}
+
+async function verifyWithOpenCode(
+  root: string,
+  options: { opencodeVersion?: OpenCodeVersionRequest; pathEnv?: string },
+): Promise<LintFinding[]> {
+  const configPath = path.join(root, "opencode.json");
+  if (!(await pathExists(configPath))) {
+    return [];
+  }
+  const text = (await readTextIfExists(configPath)) ?? "";
+  const emitted = detectEmittedVersion(text);
+  const requested = options.opencodeVersion ?? "auto";
+  const detection = await detectOpenCodeVersion({
+    requested: requested === "auto" ? emitted : requested,
+    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+  });
+  if (!detection.binary) {
+    return [];
+  }
+  if (requested !== "auto" && requested !== emitted) {
+    return [
+      {
+        id: "opencode-version-mismatch",
+        severity: "warning",
+        path: "opencode.json",
+        message: `verify --opencode-version ${requested} does not match the emitted ${emitted} config.`,
+      },
+    ];
+  }
+
+  try {
+    const { stdout, stderr } = await execFileAsync(detection.binary, ["debug", "config"], {
+      cwd: root,
+      timeout: 8000,
+      windowsHide: true,
+      env: { ...process.env, ...(options.pathEnv ? { PATH: options.pathEnv } : {}) },
+    });
+    const output = `${stdout}\n${stderr}`.trim();
+    return [
+      {
+        id: "opencode-debug-config",
+        severity: "info",
+        path: "opencode.json",
+        message: `${path.basename(detection.binary)} debug config accepted opencode.json.`,
+        ...(output ? { hint: output.slice(0, 240) } : {}),
+      },
+    ];
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return [
+      {
+        id: "opencode-debug-config",
+        severity: "error",
+        path: "opencode.json",
+        message: `OpenCode rejected opencode.json: ${message}`,
+      },
+    ];
+  }
+}
+
+function detectEmittedVersion(text: string): OpenCodeVersion {
+  try {
+    const parsed = JSON.parse(text) as Record<string, unknown>;
+    if (parsed.permissions !== undefined || parsed.providers !== undefined) {
+      return "v2";
+    }
+    if (parsed.permission !== undefined || parsed.provider !== undefined) {
+      return "v1";
+    }
+    const mcp = parsed.mcp;
+    if (mcp && typeof mcp === "object" && !Array.isArray(mcp) && "servers" in mcp) {
+      return "v2";
+    }
+  } catch {
+    return "v2";
+  }
+  return "v2";
 }
 
 function validateFile(relative: string, text: string): LintFinding[] {

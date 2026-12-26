@@ -1,4 +1,5 @@
-import type { BackendId, CliOptions, PresetId, Scope, TargetId } from "../types.js";
+import type { BackendId, CliOptions, OpenCodeVersionRequest, PresetId, Scope, TargetId } from "../types.js";
+import { parseOpenCodeVersion } from "../opencode-version.js";
 
 const PRESETS: Record<PresetId, TargetId[]> = {
   "opencode-litellm": ["agents-md", "opencode", "litellm"],
@@ -37,6 +38,10 @@ export function parseBackend(value: string | undefined): BackendId {
   throw new Error(
     `Invalid --backend ${value}. Use llama-swap, ollama, vllm, openrouter, venice, or custom.`,
   );
+}
+
+export function parseOpenCodeVersionFlag(value: string | undefined): OpenCodeVersionRequest {
+  return parseOpenCodeVersion(value);
 }
 
 export function resolveTargets(preset: PresetId, targetCsv?: string): TargetId[] {

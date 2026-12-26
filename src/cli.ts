@@ -3,13 +3,13 @@ import path from "node:path";
 import { Command } from "commander";
 import { diffPlan } from "./engine/diff.js";
 import { migratePlan } from "./engine/migrate.js";
-import { parseBackend, parsePreset, parseScope } from "./engine/options.js";
+import { parseBackend, parseOpenCodeVersionFlag, parsePreset, parseScope } from "./engine/options.js";
 import { planMigration } from "./engine/plan.js";
 import { rollbackMigration } from "./engine/rollback.js";
 import { scanProject } from "./engine/scan.js";
 import { verifyProject } from "./engine/verify.js";
 import { formatDiffs, formatFindings, formatPlan, formatScan, jsonDump } from "./report.js";
-import type { BackendId, PresetId, Scope } from "./types.js";
+import type { BackendId, OpenCodeVersionRequest, PresetId, Scope } from "./types.js";
 import { VERSION } from "./version.js";
 
 interface SharedFlags {
@@ -22,6 +22,7 @@ interface SharedFlags {
   dryRun?: boolean;
   yes?: boolean;
   strict?: boolean;
+  opencodeVersion?: string;
 }
 
 export async function runCli(argv = process.argv): Promise<number> {
@@ -72,6 +73,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--backend <backend>", "llama-swap | ollama | vllm | openrouter | venice | custom", "llama-swap")
     .option("--preset <preset>", "opencode-litellm | codex-local | portable-all", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
+    .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       const scan = await scanProject(targetPath, parseScope(flags.scope));
@@ -80,6 +82,7 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (flags.json) {
         process.stdout.write(jsonDump({ plan: summarizePlan(plan), diffs }));
       } else {
+        writeOpenCodeNote(plan.opencodeVersionNote, Boolean(flags.json));
         process.stdout.write(formatPlan(plan));
         process.stdout.write("\n");
         process.stdout.write(formatDiffs(diffs));
@@ -94,6 +97,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--backend <backend>", "backend preset", "llama-swap")
     .option("--preset <preset>", "migration preset", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
+    .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       const scan = await scanProject(targetPath, parseScope(flags.scope));
@@ -102,6 +106,7 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (flags.json) {
         process.stdout.write(jsonDump(diffs));
       } else {
+        writeOpenCodeNote(plan.opencodeVersionNote, false);
         process.stdout.write(formatDiffs(diffs));
       }
     });
@@ -114,6 +119,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--backend <backend>", "backend preset", "llama-swap")
     .option("--preset <preset>", "migration preset", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
+    .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--dry-run", "preview writes without changing disk")
     .option("--yes", "apply without prompting")
     .option("--json", "print JSON")
@@ -123,6 +129,7 @@ export async function runCli(argv = process.argv): Promise<number> {
       }
       const scan = await scanProject(targetPath, parseScope(flags.scope));
       const plan = await planMigration(scan, planOptions(flags));
+      writeOpenCodeNote(plan.opencodeVersionNote, Boolean(flags.json));
       const result = await migratePlan(plan, { dryRun: Boolean(flags.dryRun) });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
@@ -145,9 +152,12 @@ export async function runCli(argv = process.argv): Promise<number> {
   program
     .command("verify")
     .argument("[path]", "project path", ".")
+    .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const result = await verifyProject(targetPath);
+      const result = await verifyProject(targetPath, {
+        opencodeVersion: parseOpenCodeVersionFlag(flags.opencodeVersion),
+      });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
       } else if (result.ok) {
@@ -223,19 +233,29 @@ function planOptions(flags: SharedFlags): {
   backend: BackendId;
   target?: string;
   endpoint?: string;
+  opencodeVersion: OpenCodeVersionRequest;
 } {
   const options: {
     preset: PresetId;
     backend: BackendId;
     target?: string;
     endpoint?: string;
+    opencodeVersion: OpenCodeVersionRequest;
   } = {
     preset: parsePreset(flags.preset),
     backend: parseBackend(flags.backend),
+    opencodeVersion: parseOpenCodeVersionFlag(flags.opencodeVersion),
   };
   if (flags.target) options.target = flags.target;
   if (flags.endpoint) options.endpoint = flags.endpoint;
   return options;
+}
+
+function writeOpenCodeNote(note: string | undefined, json: boolean): void {
+  if (!note || json) {
+    return;
+  }
+  process.stderr.write(`${note}\n`);
 }
 
 function exitForFindings(findings: { severity: string }[], strict: boolean): number {
@@ -263,6 +283,7 @@ function summarizePlan(plan: Awaited<ReturnType<typeof planMigration>>) {
       reason: file.reason,
     })),
     findings: plan.findings,
+    opencodeVersion: plan.opencodeVersion,
   };
 }
 

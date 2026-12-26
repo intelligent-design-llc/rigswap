@@ -6,31 +6,38 @@ import {
   mapAgentToolsToPermissions,
   mapPermissions,
   mapSecretValue,
+  permissionsToV1,
+  projectDenyPermissions,
   rewriteModelRef,
   type BackendPreset,
 } from "../mappers.js";
-import type { PlanItem, PlannedFile, ProjectIR } from "../types.js";
+import type { OpenCodeVersion, PlanItem, PlannedFile, ProjectIR } from "../types.js";
+import { hookPluginHasPartialEvents, renderClaudeHooksPlugin } from "./hooks-plugin.js";
 
 export interface OpenCodeEmission {
   files: PlannedFile[];
   items: PlanItem[];
 }
 
-export async function emitOpenCode(ir: ProjectIR, backend: BackendPreset): Promise<OpenCodeEmission> {
+export async function emitOpenCode(
+  ir: ProjectIR,
+  backend: BackendPreset,
+  version: OpenCodeVersion = "v2",
+): Promise<OpenCodeEmission> {
   const files: PlannedFile[] = [];
   const items: PlanItem[] = [];
 
-  const config = buildOpenCodeConfig(ir, backend);
-  files.push(file(ir.root, "opencode.json", `${JSON.stringify(config, null, 2)}\n`, "partial", ".mcp.json + settings", "OpenCode project config"));
+  const config = buildOpenCodeConfig(ir, backend, version);
+  files.push(file(ir.root, "opencode.json", `${JSON.stringify(config, null, 2)}\n`, "partial", ".mcp.json + settings", `OpenCode ${version} project config`));
   items.push({
     source: ".mcp.json / .claude/settings.json",
     destination: "opencode.json",
     fidelity: "partial",
-    notes: "MCP servers, permissions, and LiteLLM provider wiring.",
+    notes: `MCP servers, permissions, and LiteLLM provider wiring for OpenCode ${version}.`,
   });
 
   for (const command of ir.commands) {
-    const dest = `.opencode/commands/${command.name}.md`;
+    const dest = commandDestination(ir, command.source.scope, command.name);
     const frontmatter: Record<string, unknown> = {};
     if (command.description) frontmatter.description = command.description;
     if (command.agent) frontmatter.agent = command.agent;
@@ -38,10 +45,12 @@ export async function emitOpenCode(ir: ProjectIR, backend: BackendPreset): Promi
     if (model) frontmatter.model = model;
     const rewrittenBody = rewriteClaudeRulePaths(command.body);
     const commandFidelity = command.frontmatterError || rewrittenBody !== command.body ? "partial" : "exact";
-    files.push(file(ir.root, dest, stringifyFrontmatter(frontmatter, rewrittenBody), commandFidelity, command.source.path, "Slash command"));
+    files.push(
+      plannedAsset(ir, dest, stringifyFrontmatter(frontmatter, rewrittenBody), commandFidelity, command.source.path, "Slash command"),
+    );
     items.push({
       source: rel(ir.root, command.source.path),
-      destination: dest,
+      destination: dest.path,
       fidelity: commandFidelity,
       notes:
         rewrittenBody !== command.body
@@ -51,7 +60,7 @@ export async function emitOpenCode(ir: ProjectIR, backend: BackendPreset): Promi
   }
 
   for (const skill of ir.skills) {
-    const dest = `.opencode/skills/${skill.dirName}/SKILL.md`;
+    const dest = skillDestination(ir, skill.source.scope, skill.dirName, "SKILL.md");
     const frontmatter: Record<string, unknown> = {
       name: skill.name,
     };
@@ -59,10 +68,12 @@ export async function emitOpenCode(ir: ProjectIR, backend: BackendPreset): Promi
     if (skill.disableModelInvocation) frontmatter["disable-model-invocation"] = true;
     const skillFidelity =
       skill.frontmatterError || skill.allowedTools || skill.hooks ? "partial" : "exact";
-    files.push(file(ir.root, dest, stringifyFrontmatter(frontmatter, skill.body), skillFidelity, skill.source.path, "Portable skill"));
+    files.push(
+      plannedAsset(ir, dest, stringifyFrontmatter(frontmatter, skill.body), skillFidelity, skill.source.path, "Portable skill"),
+    );
     items.push({
       source: rel(ir.root, skill.source.path),
-      destination: dest,
+      destination: dest.path,
       fidelity: skillFidelity,
       notes: skill.frontmatterError
         ? "Malformed YAML frontmatter; recovered fields when possible."
@@ -74,54 +85,144 @@ export async function emitOpenCode(ir: ProjectIR, backend: BackendPreset): Promi
       const mode = await stat(from)
         .then((info) => info.mode & 0o777)
         .catch(() => undefined);
-      files.push(
-        file(ir.root, `.opencode/skills/${skill.dirName}/${asset}`, content, "exact", from, "Skill asset", mode),
-      );
+      const assetDest = skillDestination(ir, skill.source.scope, skill.dirName, asset);
+      files.push(plannedAsset(ir, assetDest, content, "exact", from, "Skill asset", mode));
     }
   }
 
+  const projectDenies = projectDenyPermissions(ir.permissions);
   for (const agent of ir.agents) {
-    const dest = `.opencode/agents/${agent.name}.md`;
-    const permissions = mapAgentToolsToPermissions(agent.tools);
+    const dest = agentDestination(ir, agent.source.scope, agent.name);
+    const permissions = mapAgentToolsToPermissions(agent.tools, projectDenies, version);
     const frontmatter: Record<string, unknown> = {
       description: agent.description ?? agent.name,
       mode: "subagent",
     };
     const model = rewriteModelRef(agent.model);
     if (model) frontmatter.model = model;
-    if (permissions.length > 0) frontmatter.permissions = permissions;
-    files.push(file(ir.root, dest, stringifyFrontmatter(frontmatter, agent.body), "partial", agent.source.path, "Subagent"));
+    if (permissions.length > 0) {
+      if (version === "v1") {
+        frontmatter.permission = permissionsToV1(permissions);
+      } else {
+        frontmatter.permissions = permissions;
+      }
+    }
+    files.push(plannedAsset(ir, dest, stringifyFrontmatter(frontmatter, agent.body), "partial", agent.source.path, "Subagent"));
     items.push({
       source: rel(ir.root, agent.source.path),
-      destination: dest,
+      destination: dest.path,
       fidelity: "partial",
       notes: agent.model ? `${agent.model} -> ${logicalTierFor(detect(agent.model))}` : "Claude agent mapped to OpenCode subagent.",
     });
   }
 
   if (ir.hooks.length > 0) {
+    const partial = hookPluginHasPartialEvents(ir.hooks);
     files.push(
       file(
         ir.root,
         ".opencode/plugins/claude-hooks-compat.ts",
-        renderHookPlugin(ir),
-        "manual",
+        renderClaudeHooksPlugin(ir.hooks, version),
+        partial ? "manual" : "partial",
         ".claude/settings.json",
-        "Hook compatibility stub",
+        "Claude command hook compatibility plugin",
       ),
     );
     items.push({
       source: ".claude/settings.json hooks",
       destination: ".opencode/plugins/claude-hooks-compat.ts",
-      fidelity: "manual",
-      notes: "Claude hooks need a JS/TS plugin; stub includes TODO markers.",
+      fidelity: partial ? "manual" : "partial",
+      notes: partial
+        ? "Command PreToolUse/PostToolUse hooks execute; other events stay [PARTIAL]."
+        : "Claude command hooks run through OpenCode tool.execute.before/after.",
     });
   }
 
+  void backend;
   return { files, items };
 }
 
-function buildOpenCodeConfig(ir: ProjectIR, backend: BackendPreset): Record<string, unknown> {
+function buildOpenCodeConfig(
+  ir: ProjectIR,
+  backend: BackendPreset,
+  version: OpenCodeVersion,
+): Record<string, unknown> {
+  const servers = buildMcpServers(ir);
+  const defaultTier = logicalTierFor(ir.model?.tier ?? "sonnet");
+  const permissions = mapPermissions(ir.permissions).map((rule) =>
+    version === "v1"
+      ? { ...rule, action: rule.action === "shell" ? "bash" : rule.action === "subagent" ? "task" : rule.action }
+      : rule,
+  );
+
+  const config: Record<string, unknown> = {
+    $schema: "https://opencode.ai/config.json",
+    model: `litellm/${defaultTier}`,
+  };
+
+  if (version === "v1") {
+    config.provider = {
+      litellm: {
+        npm: "@ai-sdk/openai-compatible",
+        name: "LiteLLM",
+        options: {
+          baseURL: "http://127.0.0.1:4000/v1",
+          apiKey: "{env:LITELLM_API_KEY}",
+        },
+        models: {
+          "local-fast": { name: "Local fast" },
+          "local-coder": { name: "Local coder" },
+          "local-reasoning": { name: "Local reasoning" },
+        },
+      },
+    };
+    if (Object.keys(servers).length > 0) {
+      config.mcp = servers;
+    }
+    if (permissions.length > 0) {
+      config.permission = permissionsToV1(permissions);
+    }
+  } else {
+    config.providers = {
+      litellm: {
+        name: "LiteLLM",
+        env: ["LITELLM_API_KEY"],
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: {
+          baseURL: "http://127.0.0.1:4000/v1",
+          apiKey: "{env:LITELLM_API_KEY}",
+        },
+        models: {
+          "local-fast": { name: "Local fast" },
+          "local-coder": { name: "Local coder" },
+          "local-reasoning": { name: "Local reasoning" },
+        },
+      },
+    };
+    if (Object.keys(servers).length > 0) {
+      config.mcp = { servers };
+    }
+    if (permissions.length > 0) {
+      config.permissions = permissions;
+    }
+  }
+
+  const instructions = instructionFiles(ir);
+  if (instructions.length > 0) {
+    config.instructions = instructions;
+  }
+  void backend;
+  return config;
+}
+
+function instructionFiles(ir: ProjectIR): string[] {
+  if (!ir.instructions.some((doc) => doc.local)) {
+    return [];
+  }
+  return ["AGENTS.md", "AGENTS.local.md"];
+}
+
+function buildMcpServers(ir: ProjectIR): Record<string, unknown> {
   const servers: Record<string, unknown> = {};
   for (const server of ir.mcpServers) {
     if (server.transport === "stdio" || server.command) {
@@ -146,67 +247,78 @@ function buildOpenCodeConfig(ir: ProjectIR, backend: BackendPreset): Record<stri
       };
     }
   }
-
-  const defaultTier = logicalTierFor(ir.model?.tier ?? "sonnet");
-  const config: Record<string, unknown> = {
-    $schema: "https://opencode.ai/config.json",
-    model: `litellm/${defaultTier}`,
-    providers: {
-      litellm: {
-        name: "LiteLLM",
-        env: ["LITELLM_API_KEY"],
-        package: "@opencode/ai/providers/openai-compatible",
-        settings: {
-          baseURL: "http://127.0.0.1:4000/v1",
-          apiKey: "{env:LITELLM_API_KEY}",
-        },
-        models: {
-          "local-fast": { name: "Local fast" },
-          "local-coder": { name: "Local coder" },
-          "local-reasoning": { name: "Local reasoning" },
-        },
-      },
-    },
-  };
-
-  if (Object.keys(servers).length > 0) {
-    config.mcp = { servers };
-  }
-  const permissions = mapPermissions(ir.permissions);
-  if (permissions.length > 0) {
-    config.permissions = permissions;
-  }
-  if (ir.instructions.some((doc) => doc.local)) {
-    config.instructions = ["AGENTS.md"];
-  }
-  void backend;
-  return config;
+  return servers;
 }
 
-function renderHookPlugin(ir: ProjectIR): string {
-  const lines = [
-    'import { Plugin } from "@opencode/plugin";',
-    "",
-    "/**",
-    " * Compatibility stub generated by rigswap.",
-    " * Claude Code hooks do not map 1:1 onto OpenCode plugins.",
-    " * Review every TODO before enabling this file in production.",
-    " */",
-    "export default Plugin.define({",
-    '  id: "rigswap-claude-hooks-compat",',
-    "  async setup(ctx) {",
-    "    void ctx;",
-  ];
-  for (const hook of ir.hooks) {
-    lines.push(`    // TODO: Port Claude ${hook.event}${hook.matcher ? ` matcher=${hook.matcher}` : ""}`);
-    for (const handler of hook.handlers) {
-      const detail = handler.command ?? handler.url ?? handler.type;
-      lines.push(`    //   handler type=${handler.type} ${detail}`);
-    }
-    lines.push(`    // TODO: register the equivalent OpenCode session/tool hook for ${hook.event}`);
+interface AssetDest {
+  path: string;
+  absolutePath: string;
+}
+
+function commandDestination(ir: ProjectIR, scope: "repo" | "global", name: string): AssetDest {
+  if (scope === "global") {
+    return {
+      path: `~/.config/opencode/commands/${name}.md`,
+      absolutePath: path.join(ir.homeDir, ".config", "opencode", "commands", `${name}.md`),
+    };
   }
-  lines.push("  },", "});", "");
-  return lines.join("\n");
+  return {
+    path: `.opencode/commands/${name}.md`,
+    absolutePath: path.join(ir.root, ".opencode", "commands", `${name}.md`),
+  };
+}
+
+function skillDestination(
+  ir: ProjectIR,
+  scope: "repo" | "global",
+  dirName: string,
+  asset: string,
+): AssetDest {
+  if (scope === "global") {
+    return {
+      path: `~/.config/opencode/skills/${dirName}/${asset}`,
+      absolutePath: path.join(ir.homeDir, ".config", "opencode", "skills", dirName, asset),
+    };
+  }
+  return {
+    path: `.opencode/skills/${dirName}/${asset}`,
+    absolutePath: path.join(ir.root, ".opencode", "skills", dirName, asset),
+  };
+}
+
+function agentDestination(ir: ProjectIR, scope: "repo" | "global", name: string): AssetDest {
+  if (scope === "global") {
+    return {
+      path: `~/.config/opencode/agents/${name}.md`,
+      absolutePath: path.join(ir.homeDir, ".config", "opencode", "agents", `${name}.md`),
+    };
+  }
+  return {
+    path: `.opencode/agents/${name}.md`,
+    absolutePath: path.join(ir.root, ".opencode", "agents", `${name}.md`),
+  };
+}
+
+function plannedAsset(
+  ir: ProjectIR,
+  dest: AssetDest,
+  content: string,
+  fidelity: PlannedFile["fidelity"],
+  source: string,
+  reason: string,
+  mode?: number,
+): PlannedFile {
+  return {
+    path: dest.path,
+    absolutePath: dest.absolutePath,
+    content,
+    encoding: "utf8",
+    fidelity,
+    source,
+    target: "opencode",
+    reason,
+    ...(mode !== undefined ? { mode } : {}),
+  };
 }
 
 function file(
@@ -231,8 +343,11 @@ function file(
   };
 }
 
-function rewriteClaudeRulePaths(body: string): string {
-  return body.replace(/\.claude\/rules\/[^\s)`'"]+/g, "AGENTS.md");
+export function rewriteClaudeRulePaths(body: string): string {
+  const rewritten = body.replace(/\.claude\/rules\/[^\s)`'"]+/g, "AGENTS.md");
+  return rewritten
+    .replace(/AGENTS\.md(?:\s*(?:,|and|&)\s*`?AGENTS\.md`?)+/gi, "AGENTS.md")
+    .replace(/(`?AGENTS\.md`?)(?:\s+\1)+/g, "$1");
 }
 
 function rel(root: string, filePath: string): string {

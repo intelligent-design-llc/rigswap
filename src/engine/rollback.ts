@@ -55,16 +55,7 @@ export async function rollbackMigration(root: string, backupId?: string): Promis
   }
 
   await removeIfExists(backupRoot);
-  const backupsDir = path.join(resolved, STATE_DIR, "backups");
-  await removeEmptyDir(backupsDir);
-  const remaining = (await pathExists(backupsDir))
-    ? (await readdir(backupsDir, { withFileTypes: true })).filter((entry) => entry.isDirectory())
-    : [];
-  if (remaining.length === 0) {
-    await removeIfExists(path.join(resolved, STATE_DIR, "manifest.json"));
-    await removeEmptyDir(backupsDir);
-    await removeEmptyDir(path.join(resolved, STATE_DIR));
-  }
+  await pruneRigswapState(resolved);
 
   return { backupId: id, restored, removed };
 }
@@ -77,6 +68,27 @@ async function pruneEmptyParents(root: string, filePath: string): Promise<void> 
       break;
     }
     current = path.dirname(current);
+  }
+}
+
+async function pruneRigswapState(root: string): Promise<void> {
+  const stateDir = path.join(root, STATE_DIR);
+  const backupsDir = path.join(stateDir, "backups");
+  await removeEmptyDir(backupsDir);
+  const remaining = (await pathExists(backupsDir))
+    ? (await readdir(backupsDir, { withFileTypes: true })).filter((entry) => entry.isDirectory())
+    : [];
+  if (remaining.length > 0) {
+    return;
+  }
+  await removeIfExists(path.join(stateDir, "manifest.json"));
+  await removeIfExists(backupsDir);
+  await removeEmptyDir(stateDir);
+  if (await pathExists(stateDir)) {
+    const leftovers = await readdir(stateDir);
+    if (leftovers.length === 0) {
+      await removeIfExists(stateDir);
+    }
   }
 }
 

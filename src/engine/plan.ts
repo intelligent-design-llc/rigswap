@@ -3,7 +3,15 @@ import { emitCodex } from "../emitters/codex.js";
 import { emitLiteLLM } from "../emitters/litellm.js";
 import { emitOpenCode } from "../emitters/opencode.js";
 import { resolveBackend } from "../mappers.js";
-import type { BackendId, MigrationPlan, PresetId, ScanResult, TargetId } from "../types.js";
+import { detectOpenCodeVersion } from "../opencode-version.js";
+import type {
+  BackendId,
+  MigrationPlan,
+  OpenCodeVersionRequest,
+  PresetId,
+  ScanResult,
+  TargetId,
+} from "../types.js";
 import { resolveTargets } from "./options.js";
 
 export async function planMigration(
@@ -13,10 +21,16 @@ export async function planMigration(
     backend: BackendId;
     target?: string;
     endpoint?: string;
+    opencodeVersion?: OpenCodeVersionRequest;
+    pathEnv?: string;
   },
 ): Promise<MigrationPlan> {
   const targets = resolveTargets(options.preset, options.target);
   const backend = resolveBackend(options.backend, options.endpoint);
+  const detection = await detectOpenCodeVersion({
+    requested: options.opencodeVersion ?? "auto",
+    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+  });
   const files = [];
   const items = [];
 
@@ -26,7 +40,7 @@ export async function planMigration(
     items.push(...emitted.items);
   }
   if (targets.includes("opencode")) {
-    const emitted = await emitOpenCode(scan.ir, backend);
+    const emitted = await emitOpenCode(scan.ir, backend, detection.version);
     files.push(...emitted.files);
     items.push(...emitted.items);
   }
@@ -50,6 +64,8 @@ export async function planMigration(
     files: dedupeFiles(files),
     findings: scan.findings,
     score: scan.score,
+    opencodeVersion: detection.version,
+    ...(detection.note ? { opencodeVersionNote: detection.note } : {}),
   };
 }
 

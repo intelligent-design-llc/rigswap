@@ -27,9 +27,13 @@ export function formatPlan(plan: MigrationPlan): string {
   const lines = [
     `rigswap v${VERSION} — plan for ${plan.root}`,
     `preset: ${plan.preset}  backend: ${plan.backend}  targets: ${plan.targets.join(", ")}`,
+    `opencode: ${plan.opencodeVersion}`,
     `Compatibility score: ${plan.score}/100`,
     "",
   ];
+  if (plan.opencodeVersionNote) {
+    lines.push(plan.opencodeVersionNote, "");
+  }
   for (const item of plan.items) {
     lines.push(`  [${item.fidelity.toUpperCase()}] ${item.source} -> ${item.destination}`);
     lines.push(`           ${item.notes}`);
