@@ -26,7 +26,7 @@ afterEach(async () => {
 
 async function planned(root: string) {
   const scan = await scanProject(root, "repo");
-  return planMigration(scan, { preset: "portable-all", backend: "llama-swap" });
+  return planMigration(scan, { preset: "portable-all", backend: "llama-swap", opencodeVersion: "v2" });
 }
 
 async function capture(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -63,7 +63,7 @@ describe("P0 install packaging", () => {
       bin: Record<string, string>;
       version: string;
     };
-    expect(pkg.version).toBe("0.1.2");
+    expect(pkg.version).toBe("0.2.0");
     expect(pkg.bin.rigswap).toBe("./dist/cli.js");
     expect(pkg.scripts.prepare).toMatch(/build/);
     expect(pkg.scripts.prepublishOnly).toMatch(/build/);
@@ -282,7 +282,7 @@ describe("P1 malformed skill frontmatter", () => {
     const recovered = scan.ir.skills.find((skill) => skill.dirName === "colon");
     expect(recovered?.description).toBe("Run checks: fast and safe");
 
-    const plan = await planMigration(scan, { preset: "portable-all", backend: "llama-swap" });
+    const plan = await planMigration(scan, { preset: "portable-all", backend: "llama-swap", opencodeVersion: "v2" });
     const item = plan.items.find((entry) => entry.destination === ".opencode/skills/colon/SKILL.md");
     expect(item?.fidelity).not.toBe("exact");
     const emitted = plan.files.find((file) => file.path === ".opencode/skills/colon/SKILL.md")?.content ?? "";
@@ -377,7 +377,7 @@ describe("P1 AGENTS.md and command hygiene", () => {
     expect(scanCli.stdout).toMatch(/`@path` imports are Claude-specific/i);
     expect(scanCli.stdout).toMatch(/review|inline/i);
 
-    const plan = await planMigration(scan, { preset: "portable-all", backend: "llama-swap" });
+    const plan = await planMigration(scan, { preset: "portable-all", backend: "llama-swap", opencodeVersion: "v2" });
     expect(plan.findings.some((finding) => finding.id === "claude-at-import")).toBe(true);
     const planCli = await capture(["plan", root]);
     expect(planCli.stdout).toMatch(/`@path` imports are Claude-specific/i);
@@ -403,7 +403,7 @@ describe("P1 AGENTS.md and command hygiene", () => {
       "---\ndescription: Review the current diff\n---\n\nFollow .claude/rules/testing.md before reviewing $ARGUMENTS.\n",
     );
     const scan = await scanProject(root, "repo");
-    const plan = await planMigration(scan, { preset: "portable-all", backend: "llama-swap" });
+    const plan = await planMigration(scan, { preset: "portable-all", backend: "llama-swap", opencodeVersion: "v2" });
     const command = plan.files.find((file) => file.path === ".opencode/commands/review.md")?.content ?? "";
     const warned = scan.findings.some((finding) => finding.id === "stale-claude-rule-path")
       || plan.findings.some((finding) => finding.id === "stale-claude-rule-path");
@@ -438,7 +438,7 @@ describe("P2 gitignore, local settings, and help", () => {
         (finding) => finding.id === "local-settings" || finding.message.toLowerCase().includes("settings.local.json"),
       ),
     ).toBe(true);
-    const plan = await planMigration(scan, { preset: "portable-all", backend: "llama-swap" });
+    const plan = await planMigration(scan, { preset: "portable-all", backend: "llama-swap", opencodeVersion: "v2" });
     const opencode = plan.files.find((file) => file.path === "opencode.json")?.content ?? "";
     expect(opencode).not.toContain("curl");
   });

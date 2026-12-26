@@ -101,6 +101,24 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
         hint: "Point the command at AGENTS.md or inline the referenced rule.",
       });
     }
+    if (command.allowedTools) {
+      findings.push({
+        id: "unconverted-command-allowed-tools",
+        severity: "warning",
+        path: command.source.path,
+        message: "Command `allowed-tools` cannot be losslessly converted.",
+        hint: "Review OpenCode command permissions after migration.",
+      });
+    }
+    if (command.argumentHint) {
+      findings.push({
+        id: "unconverted-command-argument-hint",
+        severity: "warning",
+        path: command.source.path,
+        message: "Command `argument-hint` cannot be losslessly converted.",
+        hint: "Keep the hint in the command description if OpenCode should show it.",
+      });
+    }
     findings.push(...secretFindings(command.source.path, command.body));
   }
 
@@ -114,6 +132,15 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
         hint: "Fix the YAML frontmatter. rigswap recovered simple `key: value` fields when possible.",
       });
     }
+    if (agent.mcpServers !== undefined) {
+      findings.push({
+        id: "unconverted-agent-mcp",
+        severity: "warning",
+        path: agent.source.path,
+        message: "Agent `mcpServers` cannot be losslessly converted.",
+        hint: "Move those MCP servers into project `.mcp.json` or OpenCode MCP config.",
+      });
+    }
     findings.push(...secretFindings(agent.source.path, agent.body));
   }
 
@@ -123,12 +150,40 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
       severity: "warning",
       path: hook.source.path,
       message: `Claude hook \`${hook.event}\`${hook.matcher ? ` (${hook.matcher})` : ""} needs a JS/TS plugin on OpenCode and a manual port on Codex.`,
-      hint: "rigswap emits `.opencode/plugins/claude-hooks-compat.ts` with TODO markers; hooks are never dropped silently.",
+      hint: "rigswap emits `.opencode/plugins/claude-hooks-compat.ts`; command PreToolUse/PostToolUse hooks execute, other events stay [PARTIAL].",
     });
   }
 
   for (const server of ir.mcpServers) {
     findings.push(...objectSecretFindings(server.source.path, server.raw, server.id));
+    if (server.cwd) {
+      findings.push({
+        id: "unconverted-mcp-cwd",
+        severity: "warning",
+        path: server.source.path,
+        message: `MCP server \`${server.id}\` sets \`cwd\`, which is not copied into the emitted OpenCode config.`,
+        hint: "Set the working directory in the OpenCode MCP entry after migration if the server requires it.",
+      });
+    }
+    if (server.oauth !== undefined) {
+      findings.push({
+        id: "unconverted-mcp-oauth",
+        severity: "warning",
+        path: server.source.path,
+        message: `MCP server \`${server.id}\` has an \`oauth\` block that cannot be losslessly converted.`,
+        hint: "Reconfigure OAuth on the OpenCode MCP server after migration.",
+      });
+    }
+  }
+
+  for (const feature of ir.unconverted) {
+    findings.push({
+      id: feature.id,
+      severity: "warning",
+      path: feature.path,
+      message: feature.message,
+      ...(feature.hint ? { hint: feature.hint } : {}),
+    });
   }
 
   for (const settingsFile of ir.settingsFiles) {

@@ -20,7 +20,7 @@ afterEach(async () => {
 
 async function planned(root: string) {
   const scan = await scanProject(root, "repo");
-  return planMigration(scan, { preset: "portable-all", backend: "llama-swap" });
+  return planMigration(scan, { preset: "portable-all", backend: "llama-swap", opencodeVersion: "v2" });
 }
 
 describe("plan / migrate / verify / rollback", () => {
@@ -37,7 +37,10 @@ describe("plan / migrate / verify / rollback", () => {
     expect(destinations).toContain(".opencode/plugins/claude-hooks-compat.ts");
     expect(destinations).toContain(".codex/config.toml");
     expect(destinations).toContain("litellm-config.yaml");
-    expect(plan.items.some((item) => item.fidelity === "manual")).toBe(true);
+    expect(plan.items.some((item) => item.destination === ".opencode/plugins/claude-hooks-compat.ts")).toBe(true);
+    expect(plan.items.find((item) => item.destination === ".opencode/plugins/claude-hooks-compat.ts")?.fidelity).not.toBe(
+      "exact",
+    );
 
     const diffs = await diffPlan(plan);
     expect(diffs.some((diff) => diff.path === "AGENTS.md" && diff.status === "create")).toBe(true);
@@ -73,8 +76,9 @@ describe("plan / migrate / verify / rollback", () => {
     expect(litellm).not.toMatch(/sk-[A-Za-z0-9]{10,}/);
 
     const plugin = await readFile(path.join(root, ".opencode/plugins/claude-hooks-compat.ts"), "utf8");
-    expect(plugin).toContain("TODO");
+    expect(plugin).toContain("handleToolExecuteBefore");
     expect(plugin).toContain("PreToolUse");
+    expect(plugin).toContain("execute.before");
 
     const agent = await readFile(path.join(root, ".opencode/agents/architect.md"), "utf8");
     expect(agent).toContain("mode: subagent");

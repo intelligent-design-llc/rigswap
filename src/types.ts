@@ -1,5 +1,9 @@
 export type Scope = "repo" | "global" | "all";
 
+export type OpenCodeVersion = "v1" | "v2";
+
+export type OpenCodeVersionRequest = "auto" | OpenCodeVersion;
+
 export type TargetId = "agents-md" | "opencode" | "codex" | "litellm";
 
 export type BackendId =
@@ -73,6 +77,8 @@ export interface CommandDoc {
   frontmatterError?: string;
   model?: string;
   agent?: string;
+  allowedTools?: string;
+  argumentHint?: string;
 }
 
 export interface AgentDoc {
@@ -82,6 +88,7 @@ export interface AgentDoc {
   body: string;
   tools?: string[];
   model?: string;
+  mcpServers?: unknown;
   frontmatter: Record<string, unknown>;
   frontmatterError?: string;
 }
@@ -97,6 +104,8 @@ export interface McpServer {
   env: Record<string, string>;
   url?: string;
   headers: Record<string, string>;
+  cwd?: string;
+  oauth?: unknown;
   raw: Record<string, unknown>;
 }
 
@@ -132,8 +141,16 @@ export interface SettingsFileRef {
   local: boolean;
 }
 
+export interface UnconvertedFeature {
+  id: string;
+  path: string;
+  message: string;
+  hint?: string;
+}
+
 export interface ProjectIR {
   root: string;
+  homeDir: string;
   scope: Scope;
   instructions: InstructionDoc[];
   rules: RuleDoc[];
@@ -147,6 +164,7 @@ export interface ProjectIR {
   env: Record<string, string>;
   artifacts: ArtifactInventoryItem[];
   settingsFiles: SettingsFileRef[];
+  unconverted: UnconvertedFeature[];
 }
 
 export interface ArtifactInventoryItem {
@@ -184,6 +202,8 @@ export interface MigrationPlan {
   files: PlannedFile[];
   findings: LintFinding[];
   score: number;
+  opencodeVersion: OpenCodeVersion;
+  opencodeVersionNote?: string;
 }
 
 export interface ScanResult {

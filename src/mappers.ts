@@ -1,5 +1,6 @@
-import type { BackendId, LogicalTier, ModelTier, PermissionSet } from "./types.js";
+import type { BackendId, LogicalTier, ModelTier, OpenCodeVersion, PermissionSet } from "./types.js";
 import { envVarNameFromRef, isEnvReference, looksLikeSecretValue, placeholderEnvName, toOpenCodeEnv } from "./secrets.js";
+import { normalizeClaudeSpecifier, parseClaudeToolList, parseClaudeToolSpec } from "./tools.js";
 
 export interface BackendPreset {
   id: BackendId;
@@ -175,16 +176,24 @@ export interface OpenCodePermission {
 
 export function mapPermissions(permissions: PermissionSet): OpenCodePermission[] {
   const rules: OpenCodePermission[] = [];
-  for (const rule of permissions.allow) {
+  for (const rule of expandPermissionRules(permissions.allow)) {
     rules.push(mapPermissionRule(rule, "allow"));
   }
-  for (const rule of permissions.ask) {
+  for (const rule of expandPermissionRules(permissions.ask)) {
     rules.push(mapPermissionRule(rule, "ask"));
   }
-  for (const rule of permissions.deny) {
+  for (const rule of expandPermissionRules(permissions.deny)) {
     rules.push(mapPermissionRule(rule, "deny"));
   }
   return sortPermissionRules(rules);
+}
+
+export function projectDenyPermissions(permissions: PermissionSet): OpenCodePermission[] {
+  return expandPermissionRules(permissions.deny).map((rule) => mapPermissionRule(rule, "deny"));
+}
+
+function expandPermissionRules(rules: string[]): string[] {
+  return rules.flatMap((rule) => parseClaudeToolList(rule));
 }
 
 function sortPermissionRules(rules: OpenCodePermission[]): OpenCodePermission[] {
@@ -209,41 +218,52 @@ function wildcardRank(rule: OpenCodePermission): number {
 export function mapPermissionRule(
   rule: string,
   effect: "allow" | "ask" | "deny",
+  version: OpenCodeVersion = "v2",
 ): OpenCodePermission {
-  const match = rule.match(/^([A-Za-z0-9_]+)(?:\((.*)\))?$/);
-  if (!match) {
+  const trimmed = rule.trim();
+  if (!/^[A-Za-z0-9_]+(?:\(.*\))?$/.test(trimmed)) {
     return { action: "*", resource: rule, effect: effect === "allow" ? "ask" : effect };
   }
-  const tool = match[1] ?? "*";
-  const specifier = match[2] ?? "*";
+  const parsed = parseClaudeToolSpec(trimmed);
   return {
-    action: mapToolAction(tool),
-    resource: specifier || "*",
+    action: mapToolAction(parsed.tool, version),
+    resource: parsed.specifier || "*",
     effect,
   };
 }
 
-function mapToolAction(tool: string): string {
+export function mapToolAction(tool: string, version: OpenCodeVersion = "v2"): string {
   switch (tool) {
     case "Bash":
-      return "shell";
+    case "bash":
+    case "shell":
+      return version === "v1" ? "bash" : "shell";
     case "Read":
+    case "read":
       return "read";
     case "Edit":
     case "Write":
     case "MultiEdit":
+    case "edit":
+    case "write":
       return "edit";
     case "Glob":
+    case "glob":
       return "glob";
     case "Grep":
+    case "grep":
       return "grep";
     case "WebFetch":
+    case "webfetch":
       return "webfetch";
     case "WebSearch":
+    case "websearch":
       return "websearch";
     case "Task":
     case "Agent":
-      return "subagent";
+    case "task":
+    case "subagent":
+      return version === "v1" ? "task" : "subagent";
     default:
       if (tool.startsWith("mcp__")) {
         return tool.replace(/^mcp__/, "").replace(/__/g, "_");
@@ -252,19 +272,70 @@ function mapToolAction(tool: string): string {
   }
 }
 
-export function mapAgentToolsToPermissions(tools: string[] | undefined): OpenCodePermission[] {
-  if (!tools || tools.length === 0) {
+export function mapAgentToolsToPermissions(
+  tools: string[] | undefined,
+  projectDenies: OpenCodePermission[] = [],
+  version: OpenCodeVersion = "v2",
+): OpenCodePermission[] {
+  const parsedTools = (tools ?? []).flatMap((tool) => parseClaudeToolList(tool));
+  if (parsedTools.length === 0 && projectDenies.length === 0) {
     return [];
   }
-  return [
-    { action: "*", resource: "*", effect: "deny" },
-    ...tools.map((tool) => ({
-      action: mapToolAction(tool),
-      resource: "*",
+  const allows = parsedTools.map((tool) => {
+    const spec = parseClaudeToolSpec(tool);
+    return {
+      action: mapToolAction(spec.tool, version),
+      resource: spec.specifier || "*",
       effect: "allow" as const,
-    })),
-  ];
+    };
+  });
+  const denies = projectDenies.map((rule) => ({
+    ...rule,
+    action: remapPermissionAction(rule.action, version),
+    effect: "deny" as const,
+  }));
+  if (allows.length === 0) {
+    return denies;
+  }
+  return [{ action: "*", resource: "*", effect: "deny" }, ...allows, ...denies];
 }
+
+export function permissionsToV1(
+  rules: OpenCodePermission[],
+): Record<string, "allow" | "ask" | "deny" | Record<string, "allow" | "ask" | "deny">> {
+  const grouped = new Map<string, Array<{ resource: string; effect: "allow" | "ask" | "deny" }>>();
+  for (const rule of rules) {
+    const action = remapPermissionAction(rule.action, "v1");
+    const list = grouped.get(action) ?? [];
+    list.push({ resource: rule.resource, effect: rule.effect });
+    grouped.set(action, list);
+  }
+  const permission: Record<string, "allow" | "ask" | "deny" | Record<string, "allow" | "ask" | "deny">> = {};
+  for (const [action, entries] of grouped) {
+    if (entries.length === 1 && entries[0]?.resource === "*") {
+      permission[action] = entries[0].effect;
+      continue;
+    }
+    const nested: Record<string, "allow" | "ask" | "deny"> = {};
+    for (const entry of entries) {
+      nested[entry.resource] = entry.effect;
+    }
+    permission[action] = nested;
+  }
+  return permission;
+}
+
+function remapPermissionAction(action: string, version: OpenCodeVersion): string {
+  if (action === "shell" || action === "bash") {
+    return version === "v1" ? "bash" : "shell";
+  }
+  if (action === "subagent" || action === "task") {
+    return version === "v1" ? "task" : "subagent";
+  }
+  return action;
+}
+
+export { normalizeClaudeSpecifier };
 
 export function isSimpleDirGlob(glob: string): string | undefined {
   const trimmed = glob.replace(/^\.\//, "").replace(/\/$/, "");

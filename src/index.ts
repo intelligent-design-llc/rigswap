@@ -8,4 +8,7 @@ export { verifyProject } from "./engine/verify.js";
 export { rollbackMigration } from "./engine/rollback.js";
 export { runCli } from "./cli.js";
 export { VERSION } from "./version.js";
+export { detectOpenCodeVersion, parseOpenCodeVersion } from "./opencode-version.js";
+export { parseClaudeToolList } from "./tools.js";
+export { rewriteClaudeRulePaths } from "./emitters/opencode.js";
 export type * from "./types.js";

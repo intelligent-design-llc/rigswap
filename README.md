@@ -31,10 +31,10 @@ npx rigswap rollback --yes
 | Command | What it does |
 |---|---|
 | `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
-| `rigswap plan [path]` | Deterministic file plan and unified diff. `--target`, `--backend`, `--preset`, `--json` |
-| `rigswap diff [path]` | Unified diff of planned changes |
-| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--target`, `--backend`, `--preset`, `--scope` |
-| `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter and checks that emitted files contain no plaintext secrets |
+| `rigswap plan [path]` | Deterministic file plan and unified diff. `--target`, `--backend`, `--preset`, `--opencode-version`, `--json` |
+| `rigswap diff [path]` | Unified diff of planned changes. `--opencode-version` |
+| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--target`, `--backend`, `--preset`, `--scope`, `--opencode-version` |
+| `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks that emitted files contain no plaintext secrets, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH |
 | `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. `--yes` / `-y`, `--path` |
 
 `migrate` is non-destructive toward Claude sources: `CLAUDE.md`, `.claude/`, and `.mcp.json` stay in place. Re-running `migrate` is idempotent.
@@ -44,14 +44,14 @@ npx rigswap rollback --yes
 | Claude Code source | Portable / target output | Fidelity |
 |---|---|---|
 | `CLAUDE.md` | `AGENTS.md` | Exact |
-| `CLAUDE.local.md` | `AGENTS.local.md` (gitignored) | Partial |
+| `CLAUDE.local.md` | `AGENTS.local.md` (gitignored) and listed in `opencode.json` `instructions` | Partial |
 | `.claude/rules/*.md` | Root or nested `AGENTS.md` | Partial |
 | `.claude/commands/*.md` | `.opencode/commands/*.md` | Exact on OpenCode |
 | `.claude/skills/*/SKILL.md` | `.opencode/skills/*/SKILL.md` | Exact core, partial for Claude-only fields |
 | `.claude/agents/*.md` | `.opencode/agents/*.md` | Partial |
 | `.mcp.json` | `opencode.json` MCP servers, `.codex/config.toml` | Exact with env rewrite |
-| `.claude/settings.json` permissions | OpenCode `permissions` | Partial, safer defaults |
-| `.claude/settings.json` hooks | `.opencode/plugins/claude-hooks-compat.ts` | Manual / warn |
+| `.claude/settings.json` permissions | OpenCode V2 `permissions` or V1 `permission` | Partial, safer defaults |
+| `.claude/settings.json` hooks | `.opencode/plugins/claude-hooks-compat.ts` | Command PreToolUse/PostToolUse execute; other events `[PARTIAL]` |
 | `opus` / `sonnet` / `haiku` | LiteLLM aliases `local-reasoning` / `local-coder` / `local-fast` | Exact via proxy |
 
 ## Targets and backends
@@ -63,6 +63,8 @@ Presets:
 - `codex-local`: `AGENTS.md` + Codex + LiteLLM
 
 `--target` accepts a CSV of `agents-md`, `opencode`, `codex`, `litellm`.
+
+`--opencode-version <auto|v1|v2>` selects the OpenCode config dialect (default `auto`). Auto uses `opencode2` or OpenCode 2.x when present, OpenCode 1.x when that is the only install, and V2 plus a one-line V1 note when neither binary is on PATH.
 
 `--backend` selects the LiteLLM upstream:
 

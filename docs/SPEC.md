@@ -1,7 +1,7 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.1  
+**Status:** v0.2  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
@@ -40,15 +40,15 @@ Principles:
 | Claude Code source | OpenCode | Codex / T3 Code | LiteLLM / backend | Fidelity |
 |---|---|---|---|---|
 | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` | — | Exact |
-| `CLAUDE.local.md` | `AGENTS.local.md` | local untracked override | — | Partial |
+| `CLAUDE.local.md` | `AGENTS.local.md` plus `opencode.json` `instructions` | local untracked override | — | Partial |
 | `~/.claude/CLAUDE.md` | `~/.config/opencode/AGENTS.md` | `~/.codex/AGENTS.md` | — | Exact (`--scope global\|all`) |
 | `.claude/rules/*.md` | nested `AGENTS.md` or scoped sections | nested `AGENTS.md` | — | Partial |
 | `.claude/commands/*.md` | `.opencode/commands/` | documented workflows | — | Exact / Partial |
 | `.claude/skills/*/SKILL.md` | `.opencode/skills/` | portable `SKILL.md` | — | Exact core |
 | `.claude/agents/*.md` | `.opencode/agents/` | role prompts | tier alias | Partial |
-| `.mcp.json` | `opencode.json` `mcp.servers` | `.codex/config.toml` `[mcp_servers]` | — | Exact |
+| `.mcp.json` | OpenCode V2 `mcp.servers` or V1 `mcp` map | `.codex/config.toml` `[mcp_servers]` | — | Exact |
 | settings permissions | OpenCode `permissions` | approval / sandbox notes | — | Partial |
-| settings hooks | `.opencode/plugins/claude-hooks-compat.ts` | manual | — | Manual / Warn |
+| settings hooks | `.opencode/plugins/claude-hooks-compat.ts` | manual | — | Partial for command PreToolUse/PostToolUse; `[PARTIAL]` otherwise |
 | model / env | `providers.litellm` | `[model_providers.litellm]` | `litellm-config.yaml` | Exact |
 
 MCP transforms:
@@ -84,7 +84,7 @@ Backends: `llama-swap` (`:8081/v1`), Ollama (`:11434/v1`), vLLM (`:8000/v1`), Op
 | `rigswap verify [path]` | No |
 | `rigswap rollback [backup-id]` | Yes, restore and prune the used snapshot |
 
-Flags: `--scope repo\|global\|all`, `--target <csv>`, `--backend`, `--preset`, `--endpoint`, `--json`, `--dry-run`, `--yes`, `--strict`.
+Flags: `--scope repo\|global\|all`, `--target <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`.
 
 Presets: `portable-all` (default), `opencode-litellm`, `codex-local`.
 
@@ -107,7 +107,7 @@ src/
 
 Stack: TypeScript, Node 22+, ESM, strict mode.
 
-v0.1 ships repo-scope migration plus `--scope` discovery, OpenCode V2-shaped `opencode.json`, Codex MCP/provider TOML, and LiteLLM routing. Live `/v1/models` checks and `sync`/`doctor` are later work.
+v0.2 ships repo-scope migration plus `--scope` discovery, OpenCode V1 and V2 `opencode.json` emitters (`--opencode-version`), Codex MCP/provider TOML, LiteLLM routing, executable Claude command-hook plugins, and subagent inheritance of project `deny` rules. Live `/v1/models` checks and `sync`/`doctor` are later work.
 
 ---
 
@@ -119,4 +119,5 @@ v0.1 ships repo-scope migration plus `--scope` discovery, OpenCode V2-shaped `op
 - `paths` vs `globs`
 - instruction files > 128 KB
 - non-portable hooks
+- Claude features that cannot be losslessly converted (plugins/marketplaces, output styles, `settings.env`, `defaultMode`, MCP `cwd`/`oauth`, command `allowed-tools` / `argument-hint`, agent `mcpServers`)
 - plaintext secrets (redacted in output)
