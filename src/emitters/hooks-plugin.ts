@@ -20,7 +20,7 @@ export function renderClaudeHooksPlugin(hooks: HookGroup[], version: OpenCodeVer
   const runtime = sharedRuntime(serialized);
   if (version === "v1") {
     return `${runtime}
-export const ClaudeHooksCompat = async () => {
+const ClaudeHooksCompat = async () => {
   return {
     "tool.execute.before": async (
       input: { tool: string },
@@ -92,6 +92,12 @@ interface ClaudeHookGroup {
   handlers: ClaudeHookHandler[];
 }
 
+interface ClaudeHookPayload {
+  hook_event_name: string;
+  tool_name: string;
+  tool_input: unknown;
+}
+
 interface HookRunResult {
   code: number;
   stdout: string;
@@ -112,14 +118,14 @@ const TOOL_ALIASES: Record<string, string[]> = {
   websearch: ["websearch", "WebSearch"],
 };
 
-export async function handleToolExecuteBefore(input: {
+async function handleToolExecuteBefore(input: {
   tool: string;
   args: unknown;
 }): Promise<void> {
   await runMatchingHooks("PreToolUse", input.tool, input.args, true);
 }
 
-export async function handleToolExecuteAfter(input: {
+async function handleToolExecuteAfter(input: {
   tool: string;
   args: unknown;
 }): Promise<void> {
@@ -148,7 +154,7 @@ async function runMatchingHooks(
         // [PARTIAL] non-command Claude hook handler
         continue;
       }
-      const payload = {
+      const payload: ClaudeHookPayload = {
         hook_event_name: event,
         tool_name: claudeToolName(tool),
         tool_input: args ?? {},
@@ -246,14 +252,34 @@ function stringField(value: Record<string, unknown> | undefined, key: string): s
   return typeof field === "string" && field.trim() ? field : undefined;
 }
 
-function runCommandHook(command: string, payload: unknown, projectDir: string): Promise<HookRunResult> {
+function extractClaudeFilePath(toolInput: unknown): string | undefined {
+  if (!toolInput || typeof toolInput !== "object" || Array.isArray(toolInput)) {
+    return undefined;
+  }
+  const record = toolInput as Record<string, unknown>;
+  const candidate = record.file_path ?? record.filePath ?? record.path;
+  return typeof candidate === "string" && candidate ? candidate : undefined;
+}
+
+function hookEnv(payload: ClaudeHookPayload, projectDir: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    CLAUDE_PROJECT_DIR: projectDir,
+    CLAUDE_TOOL_INPUT: JSON.stringify(payload.tool_input ?? {}),
+    CLAUDE_TOOL_NAME: payload.tool_name,
+  };
+  const filePath = extractClaudeFilePath(payload.tool_input);
+  if (filePath) {
+    env.CLAUDE_FILE_PATH = filePath;
+  }
+  return env;
+}
+
+function runCommandHook(command: string, payload: ClaudeHookPayload, projectDir: string): Promise<HookRunResult> {
   return new Promise((resolve, reject) => {
     const child = spawn("/bin/sh", ["-c", command], {
       cwd: projectDir,
-      env: {
-        ...process.env,
-        CLAUDE_PROJECT_DIR: projectDir,
-      },
+      env: hookEnv(payload, projectDir),
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";
