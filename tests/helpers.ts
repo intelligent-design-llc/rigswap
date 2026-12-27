@@ -23,15 +23,11 @@ export async function runNpm(
   args: string[],
   options: { cwd?: string; timeout?: number } = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  if (process.platform === "win32") {
-    const command = ["npm", ...args].map((part) => `"${part.replace(/"/g, '\\"')}"`).join(" ");
-    const result = await execFileAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command], {
-      windowsHide: true,
-      ...options,
-    });
-    return { stdout: String(result.stdout), stderr: String(result.stderr) };
-  }
-  const result = await execFileAsync("npm", args, options);
+  const result = await execFileAsync(process.platform === "win32" ? "npm.cmd" : "npm", args, {
+    ...options,
+    windowsHide: true,
+    ...(process.platform === "win32" ? { shell: true } : {}),
+  });
   return { stdout: String(result.stdout), stderr: String(result.stderr) };
 }
 

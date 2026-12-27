@@ -89,15 +89,11 @@ export async function runBinary(
   args: string[],
   options: ExecFileOptions = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  if (process.platform === "win32" && /\.(cmd|bat)$/i.test(binaryPath)) {
-    const command = [`"${binaryPath}"`, ...args.map((arg) => `"${arg.replace(/"/g, '\\"')}"`)].join(" ");
-    const result = await execFileAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command], {
-      ...options,
-      windowsHide: true,
-    });
-    return { stdout: String(result.stdout), stderr: String(result.stderr) };
-  }
-  const result = await execFileAsync(binaryPath, args, { ...options, windowsHide: true });
+  const result = await execFileAsync(binaryPath, args, {
+    ...options,
+    windowsHide: true,
+    ...(process.platform === "win32" && /\.(cmd|bat)$/i.test(binaryPath) ? { shell: true } : {}),
+  });
   return { stdout: String(result.stdout), stderr: String(result.stderr) };
 }
 
