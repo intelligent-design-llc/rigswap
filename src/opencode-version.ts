@@ -101,16 +101,31 @@ export async function runBinary(
   return { stdout: String(result.stdout), stderr: String(result.stderr) };
 }
 
+export function pathExtensions(platform = process.platform, pathext = process.env.PATHEXT): string[] {
+  if (platform !== "win32") {
+    return [""];
+  }
+  const fromEnv = (pathext ?? ".COM;.EXE;.BAT;.CMD")
+    .split(";")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => (entry.startsWith(".") ? entry : `.${entry}`));
+  return [...new Set([...fromEnv, ".exe", ".cmd", ".bat", ""])];
+}
+
 export async function findOnPath(binary: string, pathEnv: string): Promise<string | undefined> {
-  const extensions = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
+  const extensions = pathExtensions();
+  const mode = process.platform === "win32" ? constants.F_OK : constants.X_OK;
   for (const dir of pathEnv.split(path.delimiter)) {
-    if (!dir) {
+    const cleaned = dir.trim().replace(/^"(.*)"$/, "$1");
+    if (!cleaned) {
       continue;
     }
-    for (const ext of extensions) {
-      const candidate = path.join(dir, `${binary}${ext}`);
+    const names = path.extname(binary) ? [binary] : extensions.map((ext) => `${binary}${ext}`);
+    for (const name of names) {
+      const candidate = path.join(cleaned, name);
       try {
-        await access(candidate, constants.X_OK);
+        await access(candidate, mode);
         return candidate;
       } catch {
         // keep looking

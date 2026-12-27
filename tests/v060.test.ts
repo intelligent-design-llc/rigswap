@@ -15,7 +15,8 @@ import { resolveHarnessManifest } from "../src/harness/extends.js";
 import { parseManifest } from "../src/harness/manifest.js";
 import { validateManifestText } from "../src/schema.js";
 import { toPosix } from "../src/fsutil.js";
-import { cleanupDir, copyFixture } from "./helpers.js";
+import { findOnPath, pathExtensions } from "../src/opencode-version.js";
+import { cleanupDir, copyFixture, writeFakeBinary } from "./helpers.js";
 
 const dirs: string[] = [];
 
@@ -240,6 +241,21 @@ describe("v0.6.0 cross-platform paths", () => {
     expect(toPosix(["foo", "bar"].join(path.sep))).toBe("foo/bar");
     const manifest = parseManifest("version: 1\ninstructions: hi\n");
     expect(manifest.version).toBe(1);
+  });
+
+  it("resolves PATH entries with the platform delimiter and Windows PATHEXT shims", async () => {
+    expect(pathExtensions("linux")).toEqual([""]);
+    expect(pathExtensions("win32", ".EXE;.CMD")).toEqual([".EXE", ".CMD", ".exe", ".cmd", ".bat", ""]);
+
+    const dir = await mkTemp();
+    await writeFakeBinary(dir, "opencode", "1.19.6");
+    const found = await findOnPath("opencode", ["missing-dir", dir].join(path.delimiter));
+    expect(found).toBeTruthy();
+    if (process.platform === "win32") {
+      expect(found?.toLowerCase().endsWith(".cmd") || found?.toLowerCase().endsWith(".exe")).toBe(true);
+    } else {
+      expect(found).toBe(path.join(dir, "opencode"));
+    }
   });
 });
 
