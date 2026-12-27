@@ -1,6 +1,6 @@
 {
   "name": "rigswap",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Unify Claude Code, Codex CLI, Cursor, Windsurf, Copilot, Cline, Continue, and Goose setups into a portable agent harness with local model routing.",
   "type": "module",
   "license": "MIT",
@@ -15,7 +15,10 @@
     "README.md",
     "LICENSE",
     "docs",
-    "examples"
+    "examples",
+    "schemas",
+    "action.yml",
+    "CONTRIBUTING.md"
   ],
   "exports": {
     ".": {
@@ -24,7 +27,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
+    "build": "tsc -p tsconfig.json && node -e \"try{require('node:fs').chmodSync('dist/cli.js',0o755)}catch{}\"",
     "prepare": "npm run build",
     "prepublishOnly": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",

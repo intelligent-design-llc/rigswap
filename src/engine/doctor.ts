@@ -1,5 +1,3 @@
-import { constants } from "node:fs";
-import { access } from "node:fs/promises";
 import path from "node:path";
 import { BACKEND_PRESETS } from "../mappers.js";
 import { readTextIfExists, writeText } from "../fsutil.js";
@@ -12,6 +10,7 @@ import {
 import { probeModels, recommendRoles, type ProbeResult, type RoleRecommendations } from "../probe.js";
 import type { BackendId } from "../types.js";
 import { parseBackend } from "./options.js";
+import { findOnPath } from "../opencode-version.js";
 
 const CLI_NAMES = ["opencode", "aider", "codex", "goose", "litellm", "ollama", "llama-swap"] as const;
 
@@ -166,15 +165,3 @@ function rewriteLiteLLMModels(
   return next;
 }
 
-async function findOnPath(binary: string, pathEnv: string): Promise<string | undefined> {
-  for (const dir of pathEnv.split(path.delimiter).filter(Boolean)) {
-    const candidate = path.join(dir, binary);
-    try {
-      await access(candidate, constants.X_OK);
-      return candidate;
-    } catch {
-      continue;
-    }
-  }
-  return undefined;
-}

@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileOptions } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import path from "node:path";
@@ -84,16 +84,44 @@ export async function detectOpenCodeVersion(
   };
 }
 
+export async function runBinary(
+  binaryPath: string,
+  args: string[],
+  options: ExecFileOptions = {},
+): Promise<{ stdout: string; stderr: string }> {
+  const result = await execFileAsync(binaryPath, args, {
+    ...options,
+    windowsHide: true,
+    ...(process.platform === "win32" && /\.(cmd|bat)$/i.test(binaryPath) ? { shell: true } : {}),
+  });
+  return { stdout: String(result.stdout), stderr: String(result.stderr) };
+}
+
+export function pathExtensions(platform = process.platform, pathext = process.env.PATHEXT): string[] {
+  if (platform !== "win32") {
+    return [""];
+  }
+  const fromEnv = (pathext ?? ".COM;.EXE;.BAT;.CMD")
+    .split(";")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => (entry.startsWith(".") ? entry : `.${entry}`));
+  return [...new Set([...fromEnv, ".exe", ".cmd", ".bat", ""])];
+}
+
 export async function findOnPath(binary: string, pathEnv: string): Promise<string | undefined> {
-  const extensions = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
+  const extensions = pathExtensions();
+  const mode = process.platform === "win32" ? constants.F_OK : constants.X_OK;
   for (const dir of pathEnv.split(path.delimiter)) {
-    if (!dir) {
+    const cleaned = dir.trim().replace(/^"(.*)"$/, "$1");
+    if (!cleaned) {
       continue;
     }
-    for (const ext of extensions) {
-      const candidate = path.join(dir, `${binary}${ext}`);
+    const names = path.extname(binary) ? [binary] : extensions.map((ext) => `${binary}${ext}`);
+    for (const name of names) {
+      const candidate = path.join(cleaned, name);
       try {
-        await access(candidate, constants.X_OK);
+        await access(candidate, mode);
         return candidate;
       } catch {
         // keep looking
@@ -145,9 +173,8 @@ async function readVersion(
     return runVersion(binaryPath);
   }
   try {
-    const { stdout, stderr } = await execFileAsync(binaryPath, ["--version"], {
+    const { stdout, stderr } = await runBinary(binaryPath, ["--version"], {
       timeout: 4000,
-      windowsHide: true,
     });
     return `${stdout}\n${stderr}`;
   } catch (error) {

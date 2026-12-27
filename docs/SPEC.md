@@ -1,7 +1,7 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.5  
+**Status:** v0.6  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
@@ -116,6 +116,8 @@ Stack: TypeScript, Node 22+, ESM, strict mode.
 v0.4 adds multi-source parsers (`--from`), an `open-source` preset, Codex/Cursor/Windsurf/Copilot ingestion into the neutral IR, and source-overwrite guards.
 
 v0.5 adds canonical `rigswap.yaml`, `init` / `sync` / `drift`, `doctor --live`, an interactive wizard, Cline / Continue / Goose adapters, and `rigswap demo`.
+
+v0.6 adds JSON Schema validation, `extends:`, two-way `pull`, user-level `--global` rigs, `inspect`, a GitHub Action, pre-commit hooks, and a 3-OS CI matrix.
 
 ---
 

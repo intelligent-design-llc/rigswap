@@ -1,6 +1,6 @@
 import { readdir } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { resolveHomeDir } from "../home.js";
 import {
   asBoolean,
   asString,
@@ -45,7 +45,7 @@ export interface ParseOptions {
 
 export async function parseClaudeProject(options: ParseOptions): Promise<ProjectIR> {
   const root = path.resolve(options.root);
-  const homeDir = options.homeDir ?? os.homedir();
+  const homeDir = resolveHomeDir(options.homeDir);
   const ir: ProjectIR = {
     root,
     homeDir,

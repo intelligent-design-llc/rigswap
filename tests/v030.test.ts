@@ -96,7 +96,7 @@ describe("v0.3.0 npm trusted publishing", () => {
       version: string;
       repository: { url: string };
     };
-    expect(pkg.version).toBe("0.5.0");
+    expect(pkg.version).toBe("0.6.0");
     expect(pkg.repository.url).toContain("https://github.com/intelligent-design-llc/rigswap");
     const readme = await readFile(path.join(repoRoot, "README.md"), "utf8");
     expect(readme).toContain("Trusted Publishing");
@@ -152,11 +152,11 @@ describe("v0.3.0 Claude HTTP and prompt hooks", () => {
                 ],
               },
             ],
-            SessionStart: [{ hooks: [{ type: "command", command: "true" }] }],
+            SessionStart: [{ hooks: [{ type: "command", command: "node -e \"process.exit(0)\"" }] }],
             UserPromptSubmit: [{ hooks: [{ type: "prompt", prompt: "Allow this prompt? $ARGUMENTS" }] }],
-            Stop: [{ hooks: [{ type: "command", command: "true" }] }],
-            Notification: [{ hooks: [{ type: "command", command: "true" }] }],
-            SubagentStop: [{ hooks: [{ type: "command", command: "true" }] }],
+            Stop: [{ hooks: [{ type: "command", command: "node -e \"process.exit(0)\"" }] }],
+            Notification: [{ hooks: [{ type: "command", command: "node -e \"process.exit(0)\"" }] }],
+            SubagentStop: [{ hooks: [{ type: "command", command: "node -e \"process.exit(0)\"" }] }],
           },
         },
         null,

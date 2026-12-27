@@ -1,8 +1,12 @@
 import path from "node:path";
 import { pathExists, readTextIfExists, sha256 } from "../fsutil.js";
-import { MANIFEST_FILENAME, parseManifest } from "../harness/manifest.js";
+import { loadHarness } from "../harness/load.js";
+import { MANIFEST_FILENAME } from "../harness/manifest.js";
 import { planMigration } from "./plan.js";
 import { readSyncState, scanFromManifest } from "./sync.js";
+import { relocatePlanForGlobal } from "./global-paths.js";
+import type { Workspace } from "./workspace.js";
+import { resolveWorkspace } from "./workspace.js";
 
 export type DriftStatus = "in-sync" | "modified" | "missing" | "stale";
 
@@ -19,31 +23,42 @@ export interface DriftResult {
   files: DriftFile[];
 }
 
-export async function detectDrift(targetPath: string): Promise<DriftResult> {
-  const root = path.resolve(targetPath);
-  const manifestPath = path.join(root, MANIFEST_FILENAME);
-  const manifestText = await readTextIfExists(manifestPath);
+export async function detectDrift(
+  targetPath: string,
+  options: { homeDir?: string; offline?: boolean; workspace?: Workspace } = {},
+): Promise<DriftResult> {
+  const workspace =
+    options.workspace ?? resolveWorkspace(targetPath, { ...(options.homeDir ? { home: options.homeDir } : {}) });
+  const manifestText = await readTextIfExists(workspace.manifestPath);
   if (manifestText === undefined) {
     return {
       ok: false,
       manifest: false,
-      files: [{ path: MANIFEST_FILENAME, status: "missing" }],
+      files: [{ path: workspace.manifestLabel || MANIFEST_FILENAME, status: "missing" }],
     };
   }
-  const manifest = parseManifest(manifestText);
-  const state = await readSyncState(root);
-  const scan = await scanFromManifest(root, manifest);
-  const plan = await planMigration(scan, {
-    preset: manifest.preset,
-    backend: manifest.backend.id,
-    target: manifest.targets.join(","),
-    endpoint: manifest.backend.endpoint,
+  const loaded = await loadHarness(workspace.manifestPath, {
+    root: workspace.root,
+    ...(options.offline ? { offline: true } : {}),
+  });
+  const state = await readSyncState(workspace.root);
+  const scan = await scanFromManifest(workspace.root, loaded.resolved, workspace.homeDir, {
+    manifestPath: workspace.manifestPath,
+  });
+  let plan = await planMigration(scan, {
+    preset: loaded.resolved.preset,
+    backend: loaded.resolved.backend.id,
+    target: loaded.resolved.targets.join(","),
+    endpoint: loaded.resolved.backend.endpoint,
     modelOverrides: {
-      "local-reasoning": manifest.models["local-reasoning"],
-      "local-coder": manifest.models["local-coder"],
-      "local-fast": manifest.models["local-fast"],
+      "local-reasoning": loaded.resolved.models["local-reasoning"],
+      "local-coder": loaded.resolved.models["local-coder"],
+      "local-fast": loaded.resolved.models["local-fast"],
     },
   });
+  if (workspace.global) {
+    plan = relocatePlanForGlobal(plan, workspace.homeDir);
+  }
 
   const expected = new Map(plan.files.map((file) => [file.path, sha256(file.content)]));
   const recorded = state?.files ?? {};
@@ -51,7 +66,8 @@ export async function detectDrift(targetPath: string): Promise<DriftResult> {
   const files: DriftFile[] = [];
 
   for (const relative of [...paths].sort()) {
-    const absolute = path.join(root, relative);
+    const planned = plan.files.find((file) => file.path === relative);
+    const absolute = planned?.absolutePath ?? path.join(workspace.root, relative);
     const exists = await pathExists(absolute);
     const expectedHash = expected.get(relative);
     const recordedHash = recorded[relative];
@@ -93,7 +109,8 @@ export async function detectDrift(targetPath: string): Promise<DriftResult> {
     }
   }
 
-  const ok = files.every((file) => file.status === "in-sync");
+  const schemaErrors = loaded.findings.filter((finding) => finding.severity === "error");
+  const ok = schemaErrors.length === 0 && files.every((file) => file.status === "in-sync");
   return { ok, manifest: true, files };
 }
 

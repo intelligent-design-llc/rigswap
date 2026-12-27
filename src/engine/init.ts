@@ -9,6 +9,8 @@ import {
   type HarnessManifest,
 } from "../harness/manifest.js";
 import type { BackendId, FromSelection, PresetId, Scope } from "../types.js";
+import type { Workspace } from "./workspace.js";
+import { resolveWorkspace } from "./workspace.js";
 
 export interface InitOptions {
   from?: string | FromSelection;
@@ -19,6 +21,7 @@ export interface InitOptions {
   endpoint?: string;
   force?: boolean;
   homeDir?: string;
+  workspace?: Workspace;
 }
 
 export interface InitResult {
@@ -29,12 +32,22 @@ export interface InitResult {
 }
 
 export async function initHarness(targetPath: string, options: InitOptions = {}): Promise<InitResult> {
-  const root = path.resolve(targetPath);
-  const manifestPath = path.join(root, MANIFEST_FILENAME);
+  const workspace =
+    options.workspace ??
+    resolveWorkspace(targetPath, {
+      ...(options.homeDir ? { home: options.homeDir } : {}),
+    });
+  const root = workspace.global ? workspace.homeDir : path.resolve(targetPath);
+  const manifestPath = workspace.manifestPath;
   if ((await pathExists(manifestPath)) && !options.force) {
-    throw new Error(`${MANIFEST_FILENAME} already exists. Re-run with --force to overwrite.`);
+    throw new Error(`${workspace.manifestLabel} already exists. Re-run with --force to overwrite.`);
   }
-  const scan = await scanProject(root, options.scope ?? "repo", options.homeDir, options.from ?? "auto");
+  const scan = await scanProject(
+    workspace.global ? workspace.homeDir : root,
+    workspace.global ? "global" : (options.scope ?? "repo"),
+    workspace.homeDir,
+    options.from ?? "auto",
+  );
   const preset = options.preset ?? "portable-all";
   const backend = options.backend ?? "llama-swap";
   const targets = resolveTargets(preset, options.target);
@@ -47,7 +60,7 @@ export async function initHarness(targetPath: string, options: InitOptions = {})
   });
   await writeText(manifestPath, stringifyManifest(manifest));
   return {
-    path: MANIFEST_FILENAME,
+    path: workspace.manifestLabel,
     written: true,
     manifest,
     sources: scan.sources,

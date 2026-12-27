@@ -1,5 +1,5 @@
-import os from "node:os";
 import path from "node:path";
+import { resolveHomeDir } from "./home.js";
 import { stdin, stdout } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { initHarness } from "./engine/init.js";
@@ -34,7 +34,7 @@ export async function runWizard(targetPath = "."): Promise<number> {
   try {
     const root = path.resolve(targetPath);
     stdout.write("\x1b[1mrigswap wizard\x1b[0m — unify this repo into a portable harness\n\n");
-    const sources = await detectSources(root, "repo", os.homedir());
+    const sources = await detectSources(root, "repo", resolveHomeDir());
     stdout.write(`Detected sources: ${sources.join(", ") || "none"}\n`);
 
     const presetAnswer = await ask(

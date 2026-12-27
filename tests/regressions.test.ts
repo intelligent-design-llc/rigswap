@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.js";
@@ -10,7 +10,7 @@ import { migratePlan } from "../src/engine/migrate.js";
 import { planMigration } from "../src/engine/plan.js";
 import { rollbackMigration } from "../src/engine/rollback.js";
 import { scanProject } from "../src/engine/scan.js";
-import { cleanupDir, copyFixture } from "./helpers.js";
+import { cleanupDir, copyFixture, runNpm } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
 const dirs: string[] = [];
@@ -63,27 +63,31 @@ describe("P0 install packaging", () => {
       bin: Record<string, string>;
       version: string;
     };
-    expect(pkg.version).toBe("0.5.0");
+    expect(pkg.version).toBe("0.6.0");
     expect(pkg.bin.rigswap).toBe("./dist/cli.js");
     expect(pkg.scripts.prepare).toMatch(/build/);
     expect(pkg.scripts.prepublishOnly).toMatch(/build/);
 
-    await execFileAsync("npm", ["run", "build"], { cwd: repoRoot });
+    await runNpm(["run", "build"], { cwd: repoRoot });
     const cliPath = path.join(repoRoot, "dist", "cli.js");
     const cliStat = await stat(cliPath);
-    expect(cliStat.mode & 0o111).not.toBe(0);
-    const cliHead = (await readFile(cliPath, "utf8")).split("\n")[0];
+    if (process.platform !== "win32") {
+      expect(cliStat.mode & 0o111).not.toBe(0);
+    }
+    const cliHead = (await readFile(cliPath, "utf8")).split(/\r?\n/)[0];
     expect(cliHead).toBe("#!/usr/bin/env node");
 
     const packDir = await mkTemp("rigswap-pack-");
     dirs.push(packDir);
-    const packed = await execFileAsync("npm", ["pack", "--pack-destination", packDir], { cwd: repoRoot });
-    const tarball = packed.stdout.trim().split("\n").at(-1);
+    const packed = await runNpm(["pack", "--pack-destination", packDir], { cwd: repoRoot });
+    const tarball = packed.stdout.trim().split(/\r?\n/).at(-1);
     expect(tarball).toBeTruthy();
     const listing = await execFileAsync("tar", ["-tvf", path.join(packDir, tarball ?? "")]);
     const cliLine = listing.stdout.split("\n").find((line) => line.includes("package/dist/cli.js"));
     expect(cliLine).toBeTruthy();
-    expect(cliLine).toMatch(/^-rwx/);
+    if (process.platform !== "win32") {
+      expect(cliLine).toMatch(/^-rwx/);
+    }
   });
 
   it("builds dist/cli.js automatically when installing from a git checkout", async () => {
@@ -94,7 +98,7 @@ describe("P0 install packaging", () => {
     const installDir = await mkTemp("rigswap-git-install-");
     dirs.push(installDir);
     await writeFile(path.join(installDir, "package.json"), `${JSON.stringify({ name: "install-probe", private: true }, null, 2)}\n`);
-    await execFileAsync("npm", ["install", `git+file://${checkout}`], { cwd: installDir, timeout: 120_000 });
+    await runNpm(["install", `git+${pathToFileURL(checkout).href}`], { cwd: installDir, timeout: 120_000 });
     const installedCli = path.join(installDir, "node_modules", "rigswap", "dist", "cli.js");
     const installedStat = await stat(installedCli);
     expect(installedStat.isFile()).toBe(true);
@@ -247,7 +251,11 @@ describe("P1 skill asset permissions", () => {
     await chmod(script, 0o755);
     await migratePlan(await planned(root), { dryRun: false });
     const copied = await stat(path.join(root, ".opencode", "skills", "release", "scripts", "notes.sh"));
-    expect(copied.mode & 0o777).toBe(0o755);
+    if (process.platform !== "win32") {
+      expect(copied.mode & 0o777).toBe(0o755);
+    } else {
+      expect(copied.isFile()).toBe(true);
+    }
   });
 });
 

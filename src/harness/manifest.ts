@@ -16,6 +16,7 @@ import type {
   SourceId,
   TargetId,
 } from "../types.js";
+import { SCHEMA_COMMENT } from "../schema.js";
 import { VERSION } from "../version.js";
 
 export const MANIFEST_FILENAME = "rigswap.yaml";
@@ -23,6 +24,7 @@ export const MANIFEST_FILENAME = "rigswap.yaml";
 export interface HarnessManifest {
   version: 1;
   generator: string;
+  extends?: string | string[];
   sources: SourceId[];
   instructions: string;
   rules: HarnessRule[];
@@ -106,7 +108,7 @@ export function manifestFromIr(
 ): HarnessManifest {
   const preset = BACKEND_PRESETS[options.backend];
   const instructions = ir.instructions
-    .filter((doc) => !doc.local && doc.source.scope === "repo")
+    .filter((doc) => !doc.local && (doc.source.scope === "repo" || ir.scope === "global" || ir.scope === "all"))
     .map((doc) => doc.content.trimEnd())
     .join("\n\n");
   const servers: Record<string, HarnessMcpServer> = {};
@@ -147,11 +149,16 @@ export function manifestFromIr(
 
 export function stringifyManifest(manifest: HarnessManifest): string {
   const header = [
+    SCHEMA_COMMENT,
     "# Canonical rigswap harness. Edit this file, then run `rigswap sync`.",
     "# Secrets must be environment-variable references such as ${GITHUB_TOKEN}. Never paste keys.",
     "",
   ].join("\n");
-  return `${header}${stringifyYaml(manifest)}`;
+  const serializable: Record<string, unknown> = { ...manifest };
+  if (!manifest.extends) {
+    delete serializable.extends;
+  }
+  return `${header}${stringifyYaml(serializable)}`;
 }
 
 export function parseManifest(text: string): HarnessManifest {
@@ -165,7 +172,7 @@ export function parseManifest(text: string): HarnessManifest {
   const mcpRaw = asRecord(raw.mcp);
   const serversRaw = asRecord(mcpRaw.servers);
   const permissionsRaw = asRecord(raw.permissions);
-  return {
+  const manifest: HarnessManifest = {
     version: 1,
     generator: asString(raw.generator) ?? `rigswap ${VERSION}`,
     sources: asStringArray(raw.sources) as SourceId[],
@@ -194,10 +201,24 @@ export function parseManifest(text: string): HarnessManifest {
     targets: asStringArray(raw.targets) as TargetId[],
     preset: (asString(raw.preset) ?? "portable-all") as PresetId,
   };
+  const extended = parseExtends(raw.extends);
+  if (extended) {
+    manifest.extends = extended;
+  }
+  const defaultMode = asString(permissionsRaw.defaultMode);
+  if (defaultMode) {
+    manifest.permissions.defaultMode = defaultMode;
+  }
+  return manifest;
 }
 
-export function irFromManifest(manifest: HarnessManifest, root: string, homeDir: string): ProjectIR {
-  const sourcePath = path.join(root, MANIFEST_FILENAME);
+export function irFromManifest(
+  manifest: HarnessManifest,
+  root: string,
+  homeDir: string,
+  options: { manifestPath?: string } = {},
+): ProjectIR {
+  const sourcePath = options.manifestPath ?? path.join(root, MANIFEST_FILENAME);
   const source = { path: sourcePath, scope: "repo" as const };
   const ir: ProjectIR = {
     root,
@@ -488,6 +509,17 @@ function parseServers(raw: Record<string, unknown>): Record<string, HarnessMcpSe
     servers[id] = server;
   }
   return servers;
+}
+
+function parseExtends(value: unknown): string | string[] | undefined {
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
+  }
+  if (Array.isArray(value)) {
+    const items = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+    return items.length > 0 ? items : undefined;
+  }
+  return undefined;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
