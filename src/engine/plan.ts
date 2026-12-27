@@ -1,8 +1,11 @@
 import path from "node:path";
 import { emitAgentsMd } from "../emitters/agents-md.js";
 import { emitAider } from "../emitters/aider.js";
+import { emitCline } from "../emitters/cline.js";
 import { emitCodex } from "../emitters/codex.js";
+import { emitContinue } from "../emitters/continue.js";
 import { emitCursor } from "../emitters/cursor.js";
+import { emitGoose } from "../emitters/goose.js";
 import { emitLiteLLM } from "../emitters/litellm.js";
 import { emitOpenCode } from "../emitters/opencode.js";
 import { emitWindsurf } from "../emitters/windsurf.js";
@@ -16,10 +19,13 @@ import type {
   PlanItem,
   PlannedFile,
   PresetId,
+  ProjectIR,
   ScanResult,
   TargetId,
 } from "../types.js";
 import { resolveTargets } from "./options.js";
+
+type ProjectIRModelAliases = NonNullable<ProjectIR["modelAliases"]>;
 
 export async function planMigration(
   scan: ScanResult,
@@ -30,10 +36,16 @@ export async function planMigration(
     endpoint?: string;
     opencodeVersion?: OpenCodeVersionRequest;
     pathEnv?: string;
+    modelOverrides?: ProjectIRModelAliases;
   },
 ): Promise<MigrationPlan> {
   const targets = resolveTargets(options.preset, options.target);
   const backend = resolveBackend(options.backend, options.endpoint);
+  if (options.modelOverrides) {
+    backend.models = { ...backend.models, ...options.modelOverrides };
+  } else if (scan.ir.modelAliases) {
+    backend.models = { ...backend.models, ...scan.ir.modelAliases };
+  }
   const detection = await detectOpenCodeVersion({
     requested: options.opencodeVersion ?? "auto",
     ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
@@ -47,7 +59,10 @@ export async function planMigration(
     targets.includes("codex") ||
     targets.includes("cursor") ||
     targets.includes("aider") ||
-    targets.includes("windsurf")
+    targets.includes("windsurf") ||
+    targets.includes("cline") ||
+    targets.includes("continue") ||
+    targets.includes("goose")
   ) {
     const emitted = emitAgentsMd(scan.ir);
     files.push(...emitted.files);
@@ -80,6 +95,21 @@ export async function planMigration(
   }
   if (targets.includes("windsurf")) {
     const emitted = emitWindsurf(scan.ir);
+    files.push(...emitted.files);
+    items.push(...emitted.items);
+  }
+  if (targets.includes("cline")) {
+    const emitted = emitCline(scan.ir);
+    files.push(...emitted.files);
+    items.push(...emitted.items);
+  }
+  if (targets.includes("continue")) {
+    const emitted = emitContinue(scan.ir, backend);
+    files.push(...emitted.files);
+    items.push(...emitted.items);
+  }
+  if (targets.includes("goose")) {
+    const emitted = emitGoose(scan.ir, backend);
     files.push(...emitted.files);
     items.push(...emitted.items);
   }

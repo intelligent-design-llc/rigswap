@@ -27,6 +27,11 @@ const GENERATED_CANDIDATES = [
   ".aider.conf.yml",
   "CONVENTIONS.md",
   ".windsurf/mcp_config.json",
+  ".roo/mcp.json",
+  ".continue/config.yaml",
+  ".goose/config.yaml",
+  ".goosehints",
+  "rigswap.yaml",
 ];
 
 export async function verifyProject(
@@ -55,6 +60,10 @@ export async function verifyProject(
     path.join(resolved, ".agents"),
     path.join(resolved, ".cursor"),
     path.join(resolved, ".windsurf"),
+    path.join(resolved, ".clinerules"),
+    path.join(resolved, ".roo"),
+    path.join(resolved, ".continue"),
+    path.join(resolved, ".goose"),
   ];
   for (const dir of generatedDirs) {
     for (const file of await listFilesRecursive(dir)) {
@@ -155,16 +164,23 @@ async function verifyWithOpenCode(
 }
 
 async function readManagedFiles(root: string): Promise<Set<string> | undefined> {
-  const manifestPath = path.join(root, STATE_DIR, "manifest.json");
-  if (!(await pathExists(manifestPath))) {
-    return undefined;
-  }
+  const files = new Set<string>();
   try {
-    const parsed = (await readJsonIfExists(manifestPath)) as RunManifest | undefined;
-    if (!parsed?.files) {
-      return undefined;
+    const manifestPath = path.join(root, STATE_DIR, "manifest.json");
+    if (await pathExists(manifestPath)) {
+      const parsed = (await readJsonIfExists(manifestPath)) as RunManifest | undefined;
+      for (const file of Object.keys(parsed?.files ?? {})) {
+        files.add(file);
+      }
     }
-    return new Set(Object.keys(parsed.files));
+    const statePath = path.join(root, STATE_DIR, "state.json");
+    if (await pathExists(statePath)) {
+      const state = (await readJsonIfExists(statePath)) as { files?: Record<string, string> } | undefined;
+      for (const file of Object.keys(state?.files ?? {})) {
+        files.add(file);
+      }
+    }
+    return files.size > 0 ? files : undefined;
   } catch {
     return undefined;
   }

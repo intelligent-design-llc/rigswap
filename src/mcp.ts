@@ -9,7 +9,7 @@ import {
 import { mapSecretValue } from "./mappers.js";
 import type { McpServer, McpTransport } from "./types.js";
 
-export type EnvPlaceholderStyle = "opencode" | "cursor" | "codex" | "windsurf";
+export type EnvPlaceholderStyle = "opencode" | "cursor" | "codex" | "windsurf" | "continue";
 
 export function isRemoteTransport(transport: McpTransport): boolean {
   return transport === "http" || transport === "sse" || transport === "streamable-http" || transport === "ws";
@@ -25,6 +25,13 @@ export function rewriteEnvPlaceholders(value: string, style: EnvPlaceholderStyle
         .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "${env:$1}")
         .replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, "${env:$1}")
         .replace(/(^|[^$])\$([A-Z_][A-Z0-9_]*)/g, "$1${env:$2}");
+    case "continue":
+      return value
+        .replace(/\$\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, "${{ env.$1 }}")
+        .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "${{ env.$1 }}")
+        .replace(/\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, "${{ env.$1 }}")
+        .replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, "${{ env.$1 }}")
+        .replace(/(^|[^$])\$([A-Z_][A-Z0-9_]*)/g, "$1${{ env.$2 }}");
     case "codex":
       return value;
     default: {
@@ -140,6 +147,8 @@ function stylePlaceholder(name: string, style: EnvPlaceholderStyle): string {
     case "cursor":
     case "windsurf":
       return `\${env:${name}}`;
+    case "continue":
+      return `\${{ env.${name} }}`;
     case "codex":
       return name;
     default: {

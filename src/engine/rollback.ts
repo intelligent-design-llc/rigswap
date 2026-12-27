@@ -82,6 +82,7 @@ async function pruneRigswapState(root: string): Promise<void> {
     return;
   }
   await removeIfExists(path.join(stateDir, "manifest.json"));
+  await removeIfExists(path.join(stateDir, "state.json"));
   await removeIfExists(backupsDir);
   await removeEmptyDir(stateDir);
   if (await pathExists(stateDir)) {

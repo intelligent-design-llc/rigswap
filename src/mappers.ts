@@ -38,6 +38,19 @@ export const BACKEND_PRESETS: Record<BackendId, BackendPreset> = {
       "frontier-fallback": "qwen2.5-coder:32b",
     },
   },
+  litellm: {
+    id: "litellm",
+    label: "LiteLLM",
+    apiBase: "http://127.0.0.1:4000/v1",
+    apiKeyEnv: "LITELLM_API_KEY",
+    litellmPrefix: "openai",
+    models: {
+      "local-fast": "local-fast",
+      "local-coder": "local-coder",
+      "local-reasoning": "local-reasoning",
+      "frontier-fallback": "local-coder",
+    },
+  },
   vllm: {
     id: "vllm",
     label: "vLLM",

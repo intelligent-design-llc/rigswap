@@ -2,6 +2,9 @@ import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { isDirectory, pathExists, readTextIfExists, SKIP_DIR_NAMES } from "../fsutil.js";
 import type { Scope, SourceId } from "../types.js";
+import { hasClineSource } from "./cline.js";
+import { hasContinueSource } from "./continue.js";
+import { hasGooseSource } from "./goose.js";
 import { SOURCE_ORDER } from "./shared.js";
 
 export async function detectSources(
@@ -15,6 +18,20 @@ export async function detectSources(
   if (await hasCursor(root, scope, homeDir)) found.push("cursor");
   if (await hasWindsurf(root, scope, homeDir)) found.push("windsurf");
   if (await hasCopilot(root, scope)) found.push("copilot");
+  if ((scope === "repo" || scope === "all") && (await hasClineSource(root))) found.push("cline");
+  if ((scope === "repo" || scope === "all") && (await hasContinueSource(root))) found.push("continue");
+  if ((scope === "repo" || scope === "all") && (await hasGooseSource(root))) found.push("goose");
+  if (scope === "global" || scope === "all") {
+    if (await hasClineSource(homeDir) || (await pathExists(path.join(homeDir, ".roo", "rules")))) {
+      if (!found.includes("cline")) found.push("cline");
+    }
+    if (await pathExists(path.join(homeDir, ".continue", "config.yaml"))) {
+      if (!found.includes("continue")) found.push("continue");
+    }
+    if (await pathExists(path.join(homeDir, ".config", "goose", ".goosehints"))) {
+      if (!found.includes("goose")) found.push("goose");
+    }
+  }
   return SOURCE_ORDER.filter((source) => found.includes(source));
 }
 
