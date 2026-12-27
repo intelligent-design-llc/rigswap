@@ -4,7 +4,14 @@ export type OpenCodeVersion = "v1" | "v2";
 
 export type OpenCodeVersionRequest = "auto" | OpenCodeVersion;
 
-export type TargetId = "agents-md" | "opencode" | "codex" | "litellm";
+export type TargetId =
+  | "agents-md"
+  | "opencode"
+  | "codex"
+  | "litellm"
+  | "cursor"
+  | "aider"
+  | "windsurf";
 
 export type BackendId =
   | "llama-swap"
@@ -14,7 +21,13 @@ export type BackendId =
   | "venice"
   | "custom";
 
-export type PresetId = "opencode-litellm" | "codex-local" | "portable-all";
+export type PresetId =
+  | "opencode-litellm"
+  | "codex-local"
+  | "portable-all"
+  | "cursor"
+  | "aider"
+  | "windsurf";
 
 export type Fidelity = "exact" | "partial" | "manual";
 
@@ -93,7 +106,7 @@ export interface AgentDoc {
   frontmatterError?: string;
 }
 
-export type McpTransport = "stdio" | "http" | "sse" | "ws" | "unknown";
+export type McpTransport = "stdio" | "http" | "sse" | "streamable-http" | "ws" | "unknown";
 
 export interface McpServer {
   id: string;
@@ -120,6 +133,11 @@ export interface HookHandler {
   type: string;
   command?: string;
   url?: string;
+  prompt?: string;
+  timeout?: number;
+  headers?: Record<string, string>;
+  allowedEnvVars?: string[];
+  model?: string;
   raw: Record<string, unknown>;
 }
 

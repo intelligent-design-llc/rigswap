@@ -1,7 +1,10 @@
 import { emitAgentsMd } from "../emitters/agents-md.js";
+import { emitAider } from "../emitters/aider.js";
 import { emitCodex } from "../emitters/codex.js";
+import { emitCursor } from "../emitters/cursor.js";
 import { emitLiteLLM } from "../emitters/litellm.js";
 import { emitOpenCode } from "../emitters/opencode.js";
+import { emitWindsurf } from "../emitters/windsurf.js";
 import { resolveBackend } from "../mappers.js";
 import { detectOpenCodeVersion } from "../opencode-version.js";
 import type {
@@ -34,7 +37,14 @@ export async function planMigration(
   const files = [];
   const items = [];
 
-  if (targets.includes("agents-md") || targets.includes("opencode") || targets.includes("codex")) {
+  if (
+    targets.includes("agents-md") ||
+    targets.includes("opencode") ||
+    targets.includes("codex") ||
+    targets.includes("cursor") ||
+    targets.includes("aider") ||
+    targets.includes("windsurf")
+  ) {
     const emitted = emitAgentsMd(scan.ir);
     files.push(...emitted.files);
     items.push(...emitted.items);
@@ -51,6 +61,21 @@ export async function planMigration(
   }
   if (targets.includes("litellm")) {
     const emitted = emitLiteLLM(scan.ir, backend);
+    files.push(...emitted.files);
+    items.push(...emitted.items);
+  }
+  if (targets.includes("cursor")) {
+    const emitted = emitCursor(scan.ir);
+    files.push(...emitted.files);
+    items.push(...emitted.items);
+  }
+  if (targets.includes("aider")) {
+    const emitted = emitAider(scan.ir, backend);
+    files.push(...emitted.files);
+    items.push(...emitted.items);
+  }
+  if (targets.includes("windsurf")) {
+    const emitted = emitWindsurf(scan.ir);
     files.push(...emitted.files);
     items.push(...emitted.items);
   }

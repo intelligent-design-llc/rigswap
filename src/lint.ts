@@ -1,6 +1,6 @@
 import { findSecretsInObject, findSecretsInText, redactSecrets } from "./secrets.js";
 import { stripFencedCodeBlocks } from "./markdown.js";
-import { INSTRUCTION_SIZE_LIMIT_BYTES } from "./version.js";
+import { INSTRUCTION_SIZE_LIMIT_BYTES, WINDSURF_RULE_CHAR_LIMIT } from "./version.js";
 import type { LintFinding, ProjectIR } from "./types.js";
 import { pathExists, readJsonIfExists, readTextIfExists } from "./fsutil.js";
 
@@ -8,6 +8,15 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
   const findings: LintFinding[] = [];
 
   for (const doc of ir.instructions) {
+    if (doc.content.length > WINDSURF_RULE_CHAR_LIMIT) {
+      findings.push({
+        id: "windsurf-rule-size",
+        severity: "warning",
+        path: doc.source.path,
+        message: `Instruction file is ${doc.content.length} characters, above Windsurf's ${WINDSURF_RULE_CHAR_LIMIT} character rule limit.`,
+        hint: "Split durable instructions before migrating to Windsurf.",
+      });
+    }
     if (doc.bytes > INSTRUCTION_SIZE_LIMIT_BYTES) {
       findings.push({
         id: "oversized-instructions",
@@ -46,6 +55,15 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
         path: rule.source.path,
         message: "Rule uses `globs:` instead of Claude Code `paths:`.",
         hint: "rigswap normalizes `globs:` to `paths:` during migration.",
+      });
+    }
+    if (rule.body.length > WINDSURF_RULE_CHAR_LIMIT) {
+      findings.push({
+        id: "windsurf-rule-size",
+        severity: "warning",
+        path: rule.source.path,
+        message: `Rule is ${rule.body.length} characters, above Windsurf's ${WINDSURF_RULE_CHAR_LIMIT} character limit.`,
+        hint: "Split the rule before migrating to Windsurf.",
       });
     }
     findings.push(...secretFindings(rule.source.path, rule.body));
@@ -149,20 +167,63 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
       id: "nonportable-hook",
       severity: "warning",
       path: hook.source.path,
-      message: `Claude hook \`${hook.event}\`${hook.matcher ? ` (${hook.matcher})` : ""} needs a JS/TS plugin on OpenCode and a manual port on Codex.`,
-      hint: "rigswap emits `.opencode/plugins/claude-hooks-compat.ts`; command PreToolUse/PostToolUse hooks execute, other events stay [PARTIAL].",
+      message: `Claude hook \`${hook.event}\`${hook.matcher ? ` (${hook.matcher})` : ""} needs a JS/TS plugin on OpenCode and a manual port on Codex, Cursor, Aider, and Windsurf.`,
+      hint: "rigswap emits `.opencode/plugins/claude-hooks-compat.ts`; command and HTTP PreToolUse/PostToolUse hooks execute, prompt hooks and some lifecycle events stay [PARTIAL].",
     });
+    for (const handler of hook.handlers) {
+      if (handler.type === "prompt") {
+        findings.push({
+          id: "partial-prompt-hook",
+          severity: "warning",
+          path: hook.source.path,
+          message: `[PARTIAL] Claude prompt hook on \`${hook.event}\` cannot call an LLM from the generated OpenCode plugin.`,
+          hint: "Review the serialized prompt in the plugin and reimplement evaluation in the target harness.",
+        });
+      }
+      if (handler.type === "http" && !handler.url) {
+        findings.push({
+          id: "partial-http-hook",
+          severity: "warning",
+          path: hook.source.path,
+          message: `[PARTIAL] Claude HTTP hook on \`${hook.event}\` is missing a URL.`,
+        });
+      }
+      if (
+        hook.event !== "PreToolUse" &&
+        hook.event !== "PostToolUse" &&
+        hook.event !== "SessionStart" &&
+        hook.event !== "UserPromptSubmit" &&
+        hook.event !== "Stop" &&
+        hook.event !== "SubagentStop" &&
+        hook.event !== "Notification"
+      ) {
+        findings.push({
+          id: "partial-hook-event",
+          severity: "warning",
+          path: hook.source.path,
+          message: `[PARTIAL] Claude hook event \`${hook.event}\` has no OpenCode equivalent and needs manual review.`,
+        });
+      }
+    }
   }
 
   for (const server of ir.mcpServers) {
     findings.push(...objectSecretFindings(server.source.path, server.raw, server.id));
+    if (server.transport === "sse") {
+      findings.push({
+        id: "mcp-sse-transport",
+        severity: "info",
+        path: server.source.path,
+        message: `MCP server \`${server.id}\` uses SSE. Targets that only speak Streamable HTTP may need a manual transport check.`,
+      });
+    }
     if (server.cwd) {
       findings.push({
         id: "unconverted-mcp-cwd",
-        severity: "warning",
+        severity: "info",
         path: server.source.path,
-        message: `MCP server \`${server.id}\` sets \`cwd\`, which is not copied into the emitted OpenCode config.`,
-        hint: "Set the working directory in the OpenCode MCP entry after migration if the server requires it.",
+        message: `MCP server \`${server.id}\` sets \`cwd\`, which is copied into OpenCode and Codex when those targets support it.`,
+        hint: "Confirm the working directory after migration if the server requires it.",
       });
     }
     if (server.oauth !== undefined) {
@@ -170,8 +231,8 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
         id: "unconverted-mcp-oauth",
         severity: "warning",
         path: server.source.path,
-        message: `MCP server \`${server.id}\` has an \`oauth\` block that cannot be losslessly converted.`,
-        hint: "Reconfigure OAuth on the OpenCode MCP server after migration.",
+        message: `MCP server \`${server.id}\` has an \`oauth\` block. Client IDs are rewritten to env placeholders; complete the OAuth login in the target harness.`,
+        hint: "Re-run the target's MCP OAuth flow after migration. Secrets stay in environment variables.",
       });
     }
   }

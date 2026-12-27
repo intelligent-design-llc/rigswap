@@ -5,13 +5,20 @@ import {
   logicalTierFor,
   mapAgentToolsToPermissions,
   mapPermissions,
-  mapSecretValue,
   permissionsToV1,
   projectDenyPermissions,
   rewriteModelRef,
   type BackendPreset,
 } from "../mappers.js";
 import type { OpenCodeVersion, PlanItem, PlannedFile, ProjectIR } from "../types.js";
+import {
+  isRemoteTransport,
+  mapMcpArgs,
+  mapMcpEnv,
+  mapMcpHeaders,
+  mapMcpUrl,
+  mapOauthPlaceholders,
+} from "../mcp.js";
 import { hookPluginHasPartialEvents, renderClaudeHooksPlugin } from "./hooks-plugin.js";
 
 export interface OpenCodeEmission {
@@ -133,8 +140,8 @@ export async function emitOpenCode(
       destination: ".opencode/plugins/claude-hooks-compat.ts",
       fidelity: partial ? "manual" : "partial",
       notes: partial
-        ? "Command PreToolUse/PostToolUse hooks execute; other events stay [PARTIAL]."
-        : "Claude command hooks run through OpenCode tool.execute.before/after.",
+        ? "Command and HTTP PreToolUse/PostToolUse hooks execute; prompt hooks and some lifecycle events stay [PARTIAL]."
+        : "Claude command and HTTP hooks run through the OpenCode compatibility plugin.",
     });
   }
 
@@ -225,25 +232,28 @@ function instructionFiles(ir: ProjectIR): string[] {
 function buildMcpServers(ir: ProjectIR): Record<string, unknown> {
   const servers: Record<string, unknown> = {};
   for (const server of ir.mcpServers) {
-    if (server.transport === "stdio" || server.command) {
-      const environment: Record<string, string> = {};
-      for (const [key, value] of Object.entries(server.env)) {
-        environment[key] = mapSecretValue(server.id, key, value).value;
-      }
+    if (!isRemoteTransport(server.transport) && (server.transport === "stdio" || server.command)) {
+      const environment = mapMcpEnv(server, "opencode");
+      const command = [server.command ?? "", ...mapMcpArgs(server, "opencode")].filter(Boolean);
       servers[server.id] = {
         type: "local",
-        command: [server.command ?? "", ...server.args].filter(Boolean),
+        command,
         ...(Object.keys(environment).length > 0 ? { environment } : {}),
+        ...(server.cwd ? { cwd: server.cwd } : {}),
       };
     } else {
-      const headers: Record<string, string> = {};
-      for (const [key, value] of Object.entries(server.headers)) {
-        headers[key] = mapSecretValue(server.id, key, value).value;
-      }
+      const headers = mapMcpHeaders(server, "opencode");
+      const oauth = mapOauthPlaceholders(server, "opencode");
+      const hasAuthHeader = Object.keys(headers).some((key) => key.toLowerCase() === "authorization");
       servers[server.id] = {
         type: "remote",
-        url: server.url ?? "",
+        url: mapMcpUrl(server, "opencode"),
+        ...(server.transport === "sse" ? { transport: "sse" } : {}),
+        ...(server.transport === "streamable-http" || server.transport === "http"
+          ? { transport: "streamable-http" }
+          : {}),
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
+        ...(oauth ? { oauth } : hasAuthHeader ? { oauth: false } : {}),
       };
     }
   }
