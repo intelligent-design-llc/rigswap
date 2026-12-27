@@ -1,0 +1,15 @@
+- id: rigswap-drift
+  name: rigswap drift
+  description: Fail when generated harness files drift from rigswap.yaml
+  entry: rigswap drift
+  language: node
+  pass_filenames: false
+  always_run: true
+
+- id: rigswap-verify
+  name: rigswap verify
+  description: Parse generated harness files and reject plaintext secrets
+  entry: rigswap verify
+  language: node
+  pass_filenames: false
+  always_run: true

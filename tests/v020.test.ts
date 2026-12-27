@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,7 +16,7 @@ import { parseFrontmatter } from "../src/frontmatter.js";
 import { mapAgentToolsToPermissions, mapPermissions, projectDenyPermissions } from "../src/mappers.js";
 import { detectOpenCodeVersion } from "../src/opencode-version.js";
 import { parseClaudeToolList } from "../src/tools.js";
-import { cleanupDir, copyFixture } from "./helpers.js";
+import { cleanupDir, copyFixture, writeFakeBinary } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
 const dirs: string[] = [];
@@ -177,18 +177,20 @@ describe("v0.2.0 Claude hooks plugin", () => {
     const root = await copyFixture("claude-repo");
     dirs.push(root);
     await mkdir(path.join(root, "scripts"), { recursive: true });
-    const hook = path.join(root, "scripts", "block-force-push.sh");
+    const hook = path.join(root, "scripts", "block-force-push.mjs");
     await writeFile(
       hook,
-      [
-        "#!/bin/sh",
-        "payload=$(cat)",
-        'echo "$payload" | grep -q "git push --force" && { echo "blocked force push" >&2; exit 2; }',
-        "exit 0",
-        "",
-      ].join("\n"),
+      `let payload = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => { payload += chunk; });
+process.stdin.on("end", () => {
+  if (payload.includes("git push --force") || (process.env.CLAUDE_TOOL_INPUT ?? "").includes("git push --force")) {
+    console.error("blocked force push");
+    process.exit(2);
+  }
+});
+`,
     );
-    await chmod(hook, 0o755);
     await writeFile(
       path.join(root, ".claude", "settings.json"),
       `${JSON.stringify(
@@ -197,7 +199,7 @@ describe("v0.2.0 Claude hooks plugin", () => {
             PreToolUse: [
               {
                 matcher: "Bash",
-                hooks: [{ type: "command", command: "./scripts/block-force-push.sh" }],
+                hooks: [{ type: "command", command: "node ./scripts/block-force-push.mjs" }],
               },
             ],
             SessionStart: [
@@ -446,18 +448,6 @@ describe("v0.2.0 P1 conversion gaps", () => {
     expect(verified.ok).toBe(true);
   });
 });
-
-async function writeFakeBinary(dir: string, name: string, version: string, acceptDebug = false): Promise<void> {
-  const file = path.join(dir, name);
-  const debug = acceptDebug
-    ? 'if [ "$1" = "debug" ] && [ "$2" = "config" ]; then echo "{\\"ok\\":true}"; exit 0; fi'
-    : "";
-  await writeFile(
-    file,
-    `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version}"; exit 0; fi\n${debug}\necho "unexpected $@" >&2\nexit 1\n`,
-  );
-  await chmod(file, 0o755);
-}
 
 async function capture(argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   let stdout = "";

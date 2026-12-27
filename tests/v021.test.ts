@@ -110,7 +110,7 @@ describe("v0.2.1 Claude hook env and OpenCode V1 plugin exports", () => {
                   {
                     type: "command",
                     command:
-                      'bash -c \'if echo "$CLAUDE_TOOL_INPUT" | grep -q "git push --force"; then echo "Blocked force push" >&2; exit 2; fi\'',
+                      `node -e "const input=process.env.CLAUDE_TOOL_INPUT||''; if(input.includes('git push --force')){console.error('Blocked force push'); process.exit(2)}"`,
                   },
                 ],
               },
@@ -142,6 +142,13 @@ describe("v0.2.1 Claude hook env and OpenCode V1 plugin exports", () => {
     dirs.push(root);
     await mkdir(path.join(root, "scripts"), { recursive: true });
     const dumpPath = path.join(root, "hook-file-path.txt");
+    await mkdir(path.join(root, "scripts"), { recursive: true });
+    await writeFile(
+      path.join(root, "scripts", "dump-file-path.mjs"),
+      `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(dumpPath)}, process.env.CLAUDE_FILE_PATH ?? "");
+`,
+    );
     await writeFile(
       path.join(root, ".claude", "settings.json"),
       `${JSON.stringify(
@@ -153,7 +160,7 @@ describe("v0.2.1 Claude hook env and OpenCode V1 plugin exports", () => {
                 hooks: [
                   {
                     type: "command",
-                    command: `bash -c 'printf "%s" "$CLAUDE_FILE_PATH" > ${JSON.stringify(dumpPath)}'`,
+                    command: `node scripts/dump-file-path.mjs`,
                   },
                 ],
               },

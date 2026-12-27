@@ -1,0 +1,34 @@
+name: rigswap
+description: Check that generated agent harness files stay in sync with rigswap.yaml.
+inputs:
+  working-directory:
+    description: Directory that contains rigswap.yaml
+    required: false
+    default: "."
+  verify:
+    description: Also run rigswap verify after drift
+    required: false
+    default: "false"
+  node-version:
+    description: Node.js version used to run the CLI
+    required: false
+    default: "22"
+  args:
+    description: Extra arguments appended to rigswap drift
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+    - name: rigswap drift
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: npx --yes rigswap drift ${{ inputs.args }}
+    - name: rigswap verify
+      if: ${{ inputs.verify == 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: npx --yes rigswap verify ${{ inputs.args }}

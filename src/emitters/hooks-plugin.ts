@@ -439,7 +439,8 @@ function runCommandHook(
   timeoutSeconds: number,
 ): Promise<HookRunResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn("/bin/sh", ["-c", command], {
+    const isWin = process.platform === "win32";
+    const child = spawn(isWin ? "cmd.exe" : "/bin/sh", isWin ? ["/d", "/s", "/c", command] : ["-c", command], {
       cwd: projectDir,
       env: hookEnv(payload, projectDir),
       stdio: ["pipe", "pipe", "pipe"],

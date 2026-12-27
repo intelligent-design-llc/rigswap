@@ -1,4 +1,4 @@
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { chmod, cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,4 +13,27 @@ export async function copyFixture(name: string): Promise<string> {
 
 export async function cleanupDir(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true });
+}
+
+export async function writeFakeBinary(
+  dir: string,
+  name: string,
+  version: string,
+  acceptDebug = false,
+): Promise<void> {
+  const body = `const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log(${JSON.stringify(version)}); process.exit(0); }
+${acceptDebug ? 'if (args[0] === "debug" && args[1] === "config") { console.log("{\\"ok\\":true}"); process.exit(0); }' : ""}
+console.error("unexpected " + args.join(" "));
+process.exit(1);
+`;
+  if (process.platform === "win32") {
+    const script = path.join(dir, `${name}.js`);
+    await writeFile(script, body);
+    await writeFile(path.join(dir, `${name}.cmd`), `@echo off\r\n"${process.execPath}" "%~dp0${name}.js" %*\r\n`);
+    return;
+  }
+  const file = path.join(dir, name);
+  await writeFile(file, `#!${process.execPath}\n${body}`);
+  await chmod(file, 0o755);
 }

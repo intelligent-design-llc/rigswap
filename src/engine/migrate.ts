@@ -21,7 +21,7 @@ export interface MigrateResult {
 
 export async function migratePlan(
   plan: MigrationPlan,
-  options: { dryRun: boolean },
+  options: { dryRun: boolean; skipGitignore?: boolean },
 ): Promise<MigrateResult> {
   const diffs = await diffPlan(plan);
   const changing = diffs.filter((diff) => diff.status !== "unchanged");
@@ -74,8 +74,10 @@ export async function migratePlan(
   }
 
   await writeRunManifest(plan, backupId);
-  await recordAndUpdateGitignore(plan.root, backupRoot, manifest);
-  await ensureLocalIgnore(plan);
+  if (!options.skipGitignore) {
+    await recordAndUpdateGitignore(plan.root, backupRoot, manifest);
+    await ensureLocalIgnore(plan);
+  }
   manifest.createdDirs = [...createdDirs].sort();
   await writeText(path.join(backupRoot, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 

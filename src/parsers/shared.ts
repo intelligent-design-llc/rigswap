@@ -1,5 +1,5 @@
-import os from "node:os";
 import path from "node:path";
+import { resolveHomeDir } from "../home.js";
 import {
   asBoolean,
   asString,
@@ -73,7 +73,7 @@ export function emptyIr(root: string, homeDir: string, scope: Scope): ProjectIR 
 export function resolveHome(options: ParseOptions): { root: string; homeDir: string } {
   return {
     root: path.resolve(options.root),
-    homeDir: options.homeDir ?? os.homedir(),
+    homeDir: resolveHomeDir(options.homeDir),
   };
 }
 

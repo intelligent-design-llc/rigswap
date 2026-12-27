@@ -6,13 +6,17 @@ import { diffPlan } from "./engine/diff.js";
 import { detectDrift, formatDrift } from "./engine/drift.js";
 import { formatDoctor, runDoctor } from "./engine/doctor.js";
 import { initHarness } from "./engine/init.js";
+import { formatInspect, inspectHarness } from "./engine/inspect.js";
 import { migratePlan } from "./engine/migrate.js";
 import { parseBackend, parseFrom, parseOpenCodeVersionFlag, parsePreset, parseScope } from "./engine/options.js";
 import { planMigration } from "./engine/plan.js";
+import { formatPull, pullHarness } from "./engine/pull.js";
 import { rollbackMigration } from "./engine/rollback.js";
 import { scanProject } from "./engine/scan.js";
 import { syncHarness } from "./engine/sync.js";
 import { verifyProject } from "./engine/verify.js";
+import { resolveWorkspace } from "./engine/workspace.js";
+import { readSchemaText, writeSchema } from "./schema.js";
 import { formatDiffs, formatFindings, formatPlan, formatScan, jsonDump } from "./report.js";
 import type { BackendId, OpenCodeVersionRequest, PresetId, Scope } from "./types.js";
 import { VERSION } from "./version.js";
@@ -31,6 +35,11 @@ interface SharedFlags {
   strict?: boolean;
   opencodeVersion?: string;
   from?: string;
+  global?: boolean;
+  home?: string;
+  offline?: boolean;
+  resolved?: boolean;
+  out?: string;
 }
 
 export async function runCli(argv = process.argv): Promise<number> {
@@ -48,7 +57,9 @@ export async function runCli(argv = process.argv): Promise<number> {
   program
     .command("scan")
     .argument("[path]", "project path", ".")
-    .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--scope <scope>", "repo | project | global | user | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
     .option("--json", "print JSON")
     .option("--strict", "exit 3 when warnings are present")
@@ -57,7 +68,13 @@ export async function runCli(argv = process.argv): Promise<number> {
       "\nExit codes:\n  0  scan completed with no [error]-level findings\n  1  one or more [error]-level lint findings are present (for example plaintext secrets or invalid JSON)\n  3  --strict and one or more warnings are present\n",
     )
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const scan = await scanProject(targetPath, parseScope(flags.scope), undefined, parseFrom(flags.from));
+      const workspace = workspaceFrom(targetPath, flags);
+      const scan = await scanProject(
+        workspace.global ? workspace.homeDir : targetPath,
+        workspace.global ? "global" : parseScope(flags.scope),
+        workspace.homeDir,
+        parseFrom(flags.from),
+      );
       if (flags.json) {
         process.stdout.write(
           jsonDump({
@@ -87,9 +104,16 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--preset <preset>", "opencode-litellm | codex-local | portable-all | open-source | open-source-all | cursor | aider | windsurf | cline | continue | goose", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
+    .option("--resolved", "print the resolved rigswap.yaml after extends")
+    .option("--offline", "resolve extends from local files and cache only")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const scan = await scanProject(targetPath, parseScope(flags.scope), undefined, parseFrom(flags.from));
+      if (flags.resolved) {
+        const inspected = await inspectHarness(workspaceFrom(targetPath, flags), { offline: Boolean(flags.offline) });
+        process.stdout.write(flags.json ? jsonDump(inspected) : formatInspect(inspected));
+        return;
+      }
+      const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
       const plan = await planMigration(scan, planOptions(flags));
       const diffs = await diffPlan(plan);
       if (flags.json) {
@@ -115,7 +139,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const scan = await scanProject(targetPath, parseScope(flags.scope), undefined, parseFrom(flags.from));
+      const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
       const plan = await planMigration(scan, planOptions(flags));
       const diffs = await diffPlan(plan);
       if (flags.json) {
@@ -144,7 +168,7 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (!flags.dryRun && !flags.yes) {
         throw new UsageError("Refusing to migrate without --yes or --dry-run.");
       }
-      const scan = await scanProject(targetPath, parseScope(flags.scope), undefined, parseFrom(flags.from));
+      const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
       const plan = await planMigration(scan, planOptions(flags));
       writeOpenCodeNote(plan.opencodeVersionNote, Boolean(flags.json));
       const result = await migratePlan(plan, { dryRun: Boolean(flags.dryRun) });
@@ -170,10 +194,16 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("verify")
     .argument("[path]", "project path", ".")
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
+    .option("--scope <scope>", "repo | project | global | user | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
+    .option("--offline", "resolve extends from local files and cache only")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       const result = await verifyProject(targetPath, {
         opencodeVersion: parseOpenCodeVersionFlag(flags.opencodeVersion),
+        workspace: workspaceFrom(targetPath, flags),
+        offline: Boolean(flags.offline),
       });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
@@ -193,6 +223,9 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("rollback")
     .argument("[backup-id]", "backup id under .rigswap/backups/")
     .option("--path <path>", "project path", ".")
+    .option("--scope <scope>", "repo | project | global | user | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("-y, --yes", "apply without prompting")
     .option("--json", "print JSON")
     .addHelpText(
@@ -200,7 +233,8 @@ export async function runCli(argv = process.argv): Promise<number> {
       "\nRestores the latest snapshot (or [backup-id]), then removes that backup. If no snapshots remain, `.rigswap/` is pruned so the working tree is clean.\n",
     )
     .action(async (backupId: string | undefined, flags: SharedFlags & { path?: string }) => {
-      const root = flags.path ?? ".";
+      const workspace = workspaceFrom(flags.path ?? ".", flags);
+      const root = workspace.root;
       const looksLikePath = backupId !== undefined && (backupId.includes("/") || backupId.includes("\\") || backupId === ".");
       const result = await rollbackMigration(
         looksLikePath ? backupId : root,
@@ -223,7 +257,9 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("init")
     .argument("[path]", "project path", ".")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
-    .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--scope <scope>", "repo | project | global | user | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--backend <backend>", "backend preset", "llama-swap")
     .option("--preset <preset>", "migration preset", "portable-all")
     .option("--target <csv>", "enabled target harnesses")
@@ -236,12 +272,15 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (!flags.yes && !flags.force) {
         throw new UsageError("Refusing to write rigswap.yaml without --yes or --force.");
       }
+      const workspace = workspaceFrom(targetPath, flags);
       const result = await initHarness(targetPath, {
         from: parseFrom(flags.from),
-        scope: parseScope(flags.scope),
+        scope: workspace.global ? "global" : parseScope(flags.scope),
         backend: parseBackend(flags.backend),
         preset: parsePreset(flags.preset),
         force: Boolean(flags.force),
+        homeDir: workspace.homeDir,
+        workspace,
         ...(flags.targets || flags.target ? { target: flags.targets ?? flags.target } : {}),
         ...(flags.endpoint ? { endpoint: flags.endpoint } : {}),
       });
@@ -259,13 +298,21 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--dry-run", "preview writes without changing disk")
     .option("--plan", "alias for --dry-run")
     .option("--yes", "apply without prompting")
+    .option("--scope <scope>", "repo | project | global | user | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
+    .option("--offline", "resolve extends from local files and cache only")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags & { plan?: boolean }) => {
       const dryRun = Boolean(flags.dryRun || flags.plan);
       if (!dryRun && !flags.yes) {
         throw new UsageError("Refusing to sync without --yes, --dry-run, or --plan.");
       }
-      const result = await syncHarness(targetPath, { dryRun });
+      const result = await syncHarness(targetPath, {
+        dryRun,
+        workspace: workspaceFrom(targetPath, flags),
+        offline: Boolean(flags.offline),
+      });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
       } else if (result.dryRun) {
@@ -284,9 +331,16 @@ export async function runCli(argv = process.argv): Promise<number> {
   program
     .command("drift")
     .argument("[path]", "project path", ".")
+    .option("--scope <scope>", "repo | project | global | user | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
+    .option("--offline", "resolve extends from local files and cache only")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const result = await detectDrift(targetPath);
+      const result = await detectDrift(targetPath, {
+        workspace: workspaceFrom(targetPath, flags),
+        offline: Boolean(flags.offline),
+      });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
       } else {
@@ -321,6 +375,66 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (flags.live && result.live && !result.live.ok) {
         process.exitCode = 1;
       }
+    });
+
+  program
+    .command("schema")
+    .option("--out <path>", "write the schema to this path instead of stdout")
+    .action(async (flags: SharedFlags) => {
+      if (flags.out) {
+        const written = await writeSchema(flags.out);
+        process.stdout.write(`Wrote ${written}\n`);
+        return;
+      }
+      process.stdout.write(await readSchemaText());
+      if (!(await readSchemaText()).endsWith("\n")) {
+        process.stdout.write("\n");
+      }
+    });
+
+  program
+    .command("inspect")
+    .argument("[path]", "project path", ".")
+    .option("--scope <scope>", "repo | project | global | user | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
+    .option("--offline", "resolve extends from local files and cache only")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags) => {
+      const result = await inspectHarness(workspaceFrom(targetPath, flags), { offline: Boolean(flags.offline) });
+      process.stdout.write(flags.json ? jsonDump(result) : formatInspect(result));
+      if (result.findings.some((finding) => finding.severity === "error")) {
+        process.exitCode = 1;
+      }
+    });
+
+  program
+    .command("pull")
+    .argument("[path]", "project path", ".")
+    .option("--from <target>", "limit pull to one target or path fragment")
+    .option("--dry-run", "preview manifest updates without writing")
+    .option("--yes", "apply without prompting")
+    .option("--scope <scope>", "repo | project | global | user | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
+    .option("--offline", "resolve extends from local files and cache only")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags) => {
+      if (!flags.dryRun && !flags.yes) {
+        throw new UsageError("Refusing to pull without --yes or --dry-run.");
+      }
+      const result = await pullHarness(workspaceFrom(targetPath, flags), {
+        dryRun: Boolean(flags.dryRun),
+        yes: Boolean(flags.yes),
+        offline: Boolean(flags.offline),
+        ...(flags.from ? { from: flags.from } : {}),
+      });
+      if (flags.json) {
+        process.stdout.write(jsonDump(result));
+      } else {
+        process.stdout.write(formatPull(result));
+      }
+      process.exitCode = result.conflicts.length > 0 ? 1 : 0;
     });
 
   program
@@ -367,6 +481,14 @@ export async function runCli(argv = process.argv): Promise<number> {
 }
 
 class UsageError extends Error {}
+
+function workspaceFrom(targetPath: string, flags: SharedFlags) {
+  return resolveWorkspace(targetPath, {
+    ...(flags.global ? { global: true } : {}),
+    ...(flags.scope ? { scope: flags.scope } : {}),
+    ...(flags.home ? { home: flags.home } : {}),
+  });
+}
 
 function planOptions(flags: SharedFlags): {
   preset: PresetId;

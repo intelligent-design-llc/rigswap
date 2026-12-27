@@ -1,5 +1,5 @@
-import os from "node:os";
 import path from "node:path";
+import { resolveHomeDir } from "../home.js";
 import type { FromSelection, ProjectIR, Scope, SourceId } from "../types.js";
 import { parseClaudeProject } from "./claude.js";
 import { parseClineProject } from "./cline.js";
@@ -17,7 +17,7 @@ export async function parseProject(
   options: ParseOptions & { from?: FromSelection },
 ): Promise<{ ir: ProjectIR; sources: SourceId[] }> {
   const root = path.resolve(options.root);
-  const homeDir = options.homeDir ?? os.homedir();
+  const homeDir = resolveHomeDir(options.homeDir);
   const from = options.from ?? { requested: "auto", sources: "auto" as const };
   const detected =
     from.sources === "auto" ? await detectSources(root, options.scope, homeDir) : from.sources;

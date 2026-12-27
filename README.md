@@ -8,7 +8,7 @@ Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/M
 
 ## Quickstart
 
-![rigswap v0.5.0 demo](docs/rigswap-demo.gif)
+![rigswap v0.6.0 demo](docs/rigswap-demo.gif)
 
 ```bash
 npx rigswap demo
@@ -56,12 +56,66 @@ npx rigswap rollback --yes
 | `rigswap doctor [path]` | Report harness CLIs on PATH and env-var names referenced by the manifest (set vs missing). `--live` probes `/v1/models` with Ollama `/api/tags` fallback. `--backend`, `--endpoint`, `--timeout`, `--apply` |
 | `rigswap wizard [path]` | Interactive TTY flow: detect sources, choose preset/backend, optional live probe, preview, write `rigswap.yaml`, and sync |
 | `rigswap demo` | Copy `examples/multi-rig-sandbox/` into a temp dir (or `--dir`) and run the canonical walkthrough |
+| `rigswap schema` | Print the JSON Schema for `rigswap.yaml`. `--out <path>` writes it locally |
+| `rigswap inspect [path]` | Show the resolved harness after `extends:` merging. `--offline`, `--json`. `plan --resolved` is an alias |
+| `rigswap pull [path]` | Merge edits from generated target files back into `rigswap.yaml`. `--from`, `--dry-run`, `--yes` |
 
 `migrate` and `sync` are non-destructive toward source rigs: original Claude, Codex, Cursor, Windsurf, Copilot, Cline, Continue, and Goose files stay in place. When a source is also a target (for example `--from codex` with `portable-all`), `plan` skips writing back over the active source files. Re-running `migrate` or `sync` is idempotent.
 
 ## Canonical harness (`rigswap.yaml`)
 
 `rigswap.yaml` is the human-readable source of truth after `init`. It stores instructions, rules, skills, commands, subagents, MCP servers, hooks, model role aliases (`local-reasoning`, `local-coder`, `local-fast`), backend config, and enabled targets. MCP and backend secrets appear only as environment-variable references such as `${GITHUB_TOKEN}`. Edit the manifest, then run `rigswap sync --yes`.
+
+`init` writes a `# yaml-language-server: $schema=...` comment so editors can autocomplete against [`schemas/rigswap.schema.json`](schemas/rigswap.schema.json). `verify` and `sync` validate the manifest structure.
+
+## extends
+
+`rigswap.yaml` can inherit one or more parent rigs:
+
+```yaml
+extends:
+  - ./base-rig.yaml
+  - github:acme/shared-rig@v1:rigs/team.yaml
+  - https://example.com/org/rigswap.yaml
+```
+
+Parents are applied in order. The local file wins on conflicting keys. Remote parents are cached in `.rigswap/cache/`, time out quickly, and can be resolved offline after the first fetch. Cycles and excessive depth fail loudly. Inherited plaintext secrets are linted, and dropping an inherited deny rule emits a warning.
+
+## pull
+
+If someone edits `AGENTS.md`, `opencode.json`, `.cursor/rules/`, `.clinerules/`, `.roo/`, `.continue/`, or `.goose/` by hand, run:
+
+```bash
+npx rigswap pull --dry-run
+npx rigswap pull --yes
+```
+
+`pull` snapshots `rigswap.yaml` first, reports conflicts when both the manifest and a target changed, and refreshes `.rigswap/state.json`.
+
+## Global machine rigs
+
+```bash
+npx rigswap scan --global
+npx rigswap init --global --yes
+npx rigswap sync --global --yes
+```
+
+`--global` or `--scope user` stores the harness in `~/.rigswap/` and reads/writes user-level configs such as `~/.claude/`, `~/.codex/`, `~/.config/opencode/`, `~/.config/goose/`, and `~/.continue/`. Override the home directory with `--home <dir>` or `RIGSWAP_HOME`.
+
+## CI
+
+Use the composite GitHub Action:
+
+```yaml
+- uses: intelligent-design-llc/rigswap@v0.6.0
+  with:
+    working-directory: .
+    verify: "true"
+```
+
+Or the pre-commit hooks `rigswap-drift` and `rigswap-verify` from `.pre-commit-hooks.yaml`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the adapter authoring guide.
 
 ## Sources
 

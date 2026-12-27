@@ -63,7 +63,7 @@ describe("P0 install packaging", () => {
       bin: Record<string, string>;
       version: string;
     };
-    expect(pkg.version).toBe("0.5.0");
+    expect(pkg.version).toBe("0.6.0");
     expect(pkg.bin.rigswap).toBe("./dist/cli.js");
     expect(pkg.scripts.prepare).toMatch(/build/);
     expect(pkg.scripts.prepublishOnly).toMatch(/build/);
@@ -71,8 +71,10 @@ describe("P0 install packaging", () => {
     await execFileAsync("npm", ["run", "build"], { cwd: repoRoot });
     const cliPath = path.join(repoRoot, "dist", "cli.js");
     const cliStat = await stat(cliPath);
-    expect(cliStat.mode & 0o111).not.toBe(0);
-    const cliHead = (await readFile(cliPath, "utf8")).split("\n")[0];
+    if (process.platform !== "win32") {
+      expect(cliStat.mode & 0o111).not.toBe(0);
+    }
+    const cliHead = (await readFile(cliPath, "utf8")).split(/\r?\n/)[0];
     expect(cliHead).toBe("#!/usr/bin/env node");
 
     const packDir = await mkTemp("rigswap-pack-");
@@ -83,7 +85,9 @@ describe("P0 install packaging", () => {
     const listing = await execFileAsync("tar", ["-tvf", path.join(packDir, tarball ?? "")]);
     const cliLine = listing.stdout.split("\n").find((line) => line.includes("package/dist/cli.js"));
     expect(cliLine).toBeTruthy();
-    expect(cliLine).toMatch(/^-rwx/);
+    if (process.platform !== "win32") {
+      expect(cliLine).toMatch(/^-rwx/);
+    }
   });
 
   it("builds dist/cli.js automatically when installing from a git checkout", async () => {
@@ -94,7 +98,8 @@ describe("P0 install packaging", () => {
     const installDir = await mkTemp("rigswap-git-install-");
     dirs.push(installDir);
     await writeFile(path.join(installDir, "package.json"), `${JSON.stringify({ name: "install-probe", private: true }, null, 2)}\n`);
-    await execFileAsync("npm", ["install", `git+file://${checkout}`], { cwd: installDir, timeout: 120_000 });
+    const { pathToFileURL } = await import("node:url");
+    await execFileAsync("npm", ["install", `git+${pathToFileURL(checkout).href}`], { cwd: installDir, timeout: 120_000 });
     const installedCli = path.join(installDir, "node_modules", "rigswap", "dist", "cli.js");
     const installedStat = await stat(installedCli);
     expect(installedStat.isFile()).toBe(true);
@@ -247,7 +252,11 @@ describe("P1 skill asset permissions", () => {
     await chmod(script, 0o755);
     await migratePlan(await planned(root), { dryRun: false });
     const copied = await stat(path.join(root, ".opencode", "skills", "release", "scripts", "notes.sh"));
-    expect(copied.mode & 0o777).toBe(0o755);
+    if (process.platform !== "win32") {
+      expect(copied.mode & 0o777).toBe(0o755);
+    } else {
+      expect(copied.isFile()).toBe(true);
+    }
   });
 });
 

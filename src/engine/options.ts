@@ -44,11 +44,14 @@ export const ALL_SOURCES = SOURCES;
 export const PRESET_TARGETS = PRESETS;
 
 export function parseScope(value: string | undefined): Scope {
-  if (!value) return "repo";
+  if (!value || value === "project") return "repo";
   if (value === "repo" || value === "global" || value === "all") {
     return value;
   }
-  throw new Error(`Invalid --scope ${value}. Use repo, global, or all.`);
+  if (value === "user") {
+    return "global";
+  }
+  throw new Error(`Invalid --scope ${value}. Use repo, project, global, user, or all.`);
 }
 
 export function parsePreset(value: string | undefined): PresetId {

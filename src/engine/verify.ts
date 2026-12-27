@@ -8,7 +8,11 @@ import { listFilesRecursive, pathExists, readJsonIfExists, readTextIfExists } fr
 import { STATE_DIR } from "../version.js";
 import { detectOpenCodeVersion } from "../opencode-version.js";
 import { findSecretsInText, looksLikeSecretValue } from "../secrets.js";
+import { validateManifestText } from "../schema.js";
+import { loadHarness } from "../harness/load.js";
 import type { LintFinding, OpenCodeVersion, OpenCodeVersionRequest, RunManifest } from "../types.js";
+import type { Workspace } from "./workspace.js";
+import { resolveWorkspace } from "./workspace.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -36,11 +40,37 @@ const GENERATED_CANDIDATES = [
 
 export async function verifyProject(
   root: string,
-  options: { opencodeVersion?: OpenCodeVersionRequest; pathEnv?: string } = {},
+  options: {
+    opencodeVersion?: OpenCodeVersionRequest;
+    pathEnv?: string;
+    homeDir?: string;
+    offline?: boolean;
+    workspace?: Workspace;
+  } = {},
 ): Promise<VerifyResult> {
   const findings: LintFinding[] = [];
-  const resolved = path.resolve(root);
+  const workspace = options.workspace ?? resolveWorkspace(root, { ...(options.homeDir ? { home: options.homeDir } : {}) });
+  const resolved = workspace.root;
   const managed = await readManagedFiles(resolved);
+
+  const manifestText = await readTextIfExists(workspace.manifestPath);
+  if (manifestText !== undefined) {
+    findings.push(...(await validateManifestText(manifestText, workspace.manifestLabel)));
+    try {
+      const loaded = await loadHarness(workspace.manifestPath, {
+        root: workspace.root,
+        ...(options.offline ? { offline: true } : {}),
+      });
+      findings.push(...loaded.findings.filter((finding) => finding.id !== "invalid-manifest-schema"));
+    } catch (error) {
+      findings.push({
+        id: "extends-resolution",
+        severity: "error",
+        path: workspace.manifestLabel,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
   for (const relative of GENERATED_CANDIDATES) {
     if (managed && !managed.has(relative)) {
@@ -64,6 +94,10 @@ export async function verifyProject(
     path.join(resolved, ".roo"),
     path.join(resolved, ".continue"),
     path.join(resolved, ".goose"),
+    path.join(resolved, ".codex"),
+    path.join(resolved, ".config", "opencode"),
+    path.join(resolved, ".config", "goose"),
+    path.join(resolved, ".rigswap", "generated"),
   ];
   for (const dir of generatedDirs) {
     for (const file of await listFilesRecursive(dir)) {

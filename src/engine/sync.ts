@@ -1,10 +1,9 @@
-import os from "node:os";
 import path from "node:path";
 import { pathExists, readTextIfExists, sha256, writeText } from "../fsutil.js";
+import { loadHarness } from "../harness/load.js";
 import {
   irFromManifest,
   MANIFEST_FILENAME,
-  parseManifest,
   type HarnessManifest,
 } from "../harness/manifest.js";
 import { parseProject } from "../parsers/index.js";
@@ -16,6 +15,10 @@ import { isManagedOutput } from "../managed.js";
 import { migratePlan, type MigrateResult } from "./migrate.js";
 import { planMigration } from "./plan.js";
 import { parseFrom } from "./options.js";
+import { relocatePlanForGlobal } from "./global-paths.js";
+import { resolveHomeDir } from "../home.js";
+import type { Workspace } from "./workspace.js";
+import { resolveWorkspace } from "./workspace.js";
 
 export interface SyncState {
   version: string;
@@ -29,36 +32,53 @@ export interface SyncResult extends MigrateResult {
   planned: string[];
 }
 
+export interface HarnessCommandOptions {
+  dryRun?: boolean;
+  homeDir?: string;
+  offline?: boolean;
+  workspace?: Workspace;
+}
+
 export async function syncHarness(
   targetPath: string,
-  options: { dryRun?: boolean; homeDir?: string } = {},
+  options: HarnessCommandOptions = {},
 ): Promise<SyncResult> {
-  const root = path.resolve(targetPath);
-  const manifestPath = path.join(root, MANIFEST_FILENAME);
-  const text = await readTextIfExists(manifestPath);
-  if (text === undefined) {
-    throw new Error(`No ${MANIFEST_FILENAME} found. Run \`rigswap init --yes\` first.`);
+  const workspace = options.workspace ?? resolveWorkspace(targetPath, { ...(options.homeDir ? { home: options.homeDir } : {}) });
+  const loaded = await loadHarness(workspace.manifestPath, {
+    root: workspace.root,
+    ...(options.offline ? { offline: true } : {}),
+  });
+  const errors = loaded.findings.filter((finding) => finding.severity === "error");
+  if (errors.length > 0) {
+    throw new Error(errors.map((finding) => `${finding.path}: ${finding.message}`).join("\n"));
   }
-  const manifest = parseManifest(text);
-  const scan = await scanFromManifest(root, manifest, options.homeDir);
-  const plan = await planMigration(scan, {
-    preset: manifest.preset,
-    backend: manifest.backend.id,
-    target: manifest.targets.join(","),
-    endpoint: manifest.backend.endpoint,
+  const scan = await scanFromManifest(workspace.root, loaded.resolved, workspace.homeDir, {
+    manifestPath: workspace.manifestPath,
+  });
+  let plan = await planMigration(scan, {
+    preset: loaded.resolved.preset,
+    backend: loaded.resolved.backend.id,
+    target: loaded.resolved.targets.join(","),
+    endpoint: loaded.resolved.backend.endpoint,
     modelOverrides: {
-      "local-reasoning": manifest.models["local-reasoning"],
-      "local-coder": manifest.models["local-coder"],
-      "local-fast": manifest.models["local-fast"],
+      "local-reasoning": loaded.resolved.models["local-reasoning"],
+      "local-coder": loaded.resolved.models["local-coder"],
+      "local-fast": loaded.resolved.models["local-fast"],
     },
   });
-  const migrated = await migratePlan(plan, { dryRun: Boolean(options.dryRun) });
+  if (workspace.global) {
+    plan = relocatePlanForGlobal(plan, workspace.homeDir);
+  }
+  const migrated = await migratePlan(plan, {
+    dryRun: Boolean(options.dryRun),
+    skipGitignore: workspace.global,
+  });
   if (!options.dryRun) {
-    await writeSyncState(root, text, plan.files.map((file) => ({ path: file.path, content: file.content })));
+    await writeSyncState(workspace.root, loaded.text, plan.files.map((file) => ({ path: file.path, content: file.content })));
   }
   return {
     ...migrated,
-    statePath: `${STATE_DIR}/state.json`,
+    statePath: workspace.global ? `${STATE_DIR}/state.json` : `${STATE_DIR}/state.json`,
     planned: plan.files.map((file) => file.path),
   };
 }
@@ -66,16 +86,17 @@ export async function syncHarness(
 export async function scanFromManifest(
   root: string,
   manifest: HarnessManifest,
-  homeDir = os.homedir(),
+  homeDir = resolveHomeDir(),
+  options: { manifestPath?: string } = {},
 ): Promise<ScanResult> {
-  const ir = irFromManifest(manifest, root, homeDir);
+  const ir = irFromManifest(manifest, root, homeDir, options);
   const live = await parseProject({
     root,
     scope: "repo",
     homeDir,
     from: parseFrom("auto"),
   });
-  const protectedPaths = new Set<string>([path.join(root, MANIFEST_FILENAME)]);
+  const protectedPaths = new Set<string>([options.manifestPath ?? path.join(root, MANIFEST_FILENAME)]);
   for (const filePath of live.ir.protectedPaths ?? collectSourcePaths(live.ir)) {
     const resolved = path.resolve(filePath);
     if (await isManagedOutput(root, resolved)) {
@@ -108,7 +129,7 @@ export async function readSyncState(root: string): Promise<SyncState | undefined
   return JSON.parse(text) as SyncState;
 }
 
-async function writeSyncState(
+export async function writeSyncState(
   root: string,
   manifestText: string,
   files: Array<{ path: string; content: string }>,
