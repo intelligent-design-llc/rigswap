@@ -344,10 +344,10 @@ function file(
 }
 
 export function rewriteClaudeRulePaths(body: string): string {
-  const rewritten = body.replace(/\.claude\/rules\/[^\s)`'"]+/g, "AGENTS.md");
+  const rewritten = body.replace(/\.claude\/rules(?:\/[^\s)`'"]*)?(?![A-Za-z0-9_-])/g, "AGENTS.md");
   return rewritten
-    .replace(/AGENTS\.md(?:\s*(?:,|and|&)\s*`?AGENTS\.md`?)+/gi, "AGENTS.md")
-    .replace(/(`?AGENTS\.md`?)(?:\s+\1)+/g, "$1");
+    .replace(/(`?)AGENTS\.md\1(?:\s*(?:,|and|&)\s*`?AGENTS\.md`?)+/gi, "$1AGENTS.md$1")
+    .replace(/(`?)AGENTS\.md\1(?:\s+\1AGENTS\.md\1)+/g, "$1AGENTS.md$1");
 }
 
 function rel(root: string, filePath: string): string {

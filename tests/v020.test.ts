@@ -212,7 +212,7 @@ describe("v0.2.0 Claude hooks plugin", () => {
       )}\n`,
     );
 
-    const plan = await planned(root, "v2");
+    const plan = await planned(root, "v1");
     const plugin = plan.files.find((file) => file.path === ".opencode/plugins/claude-hooks-compat.ts");
     expect(plugin?.content).toContain("[PARTIAL]");
     expect(plugin?.content).toContain("handleToolExecuteBefore");
@@ -261,20 +261,20 @@ describe("v0.2.0 Claude hooks plugin", () => {
       { cwd: repoRoot },
     );
     const imported = (await import(pathToFileURL(path.join(compiledDir, "claude-hooks-compat.js")).href)) as {
-      handleToolExecuteBefore: (input: { tool: string; args: unknown }) => Promise<void>;
+      default: () => Promise<{
+        "tool.execute.before": (input: { tool: string }, output: { args: unknown }) => Promise<void>;
+      }>;
     };
     process.env.CLAUDE_PROJECT_DIR = root;
+    const loaded = await imported.default();
     await expect(
-      imported.handleToolExecuteBefore({
-        tool: "shell",
-        args: { command: "git push --force origin main" },
-      }),
+      loaded["tool.execute.before"](
+        { tool: "shell" },
+        { args: { command: "git push --force origin main" } },
+      ),
     ).rejects.toThrow(/blocked force push|blocked/i);
     await expect(
-      imported.handleToolExecuteBefore({
-        tool: "shell",
-        args: { command: "git status" },
-      }),
+      loaded["tool.execute.before"]({ tool: "shell" }, { args: { command: "git status" } }),
     ).resolves.toBeUndefined();
   });
 });
