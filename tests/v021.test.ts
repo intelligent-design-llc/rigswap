@@ -98,6 +98,16 @@ describe("v0.2.1 Claude hook env and OpenCode V1 plugin exports", () => {
   it("blocks git push --force through CLAUDE_TOOL_INPUT on the V1 default plugin export", async () => {
     const root = await copyFixture("claude-repo");
     dirs.push(root);
+    await mkdir(path.join(root, "scripts"), { recursive: true });
+    await writeFile(
+      path.join(root, "scripts", "block-force-push.mjs"),
+      `const input = process.env.CLAUDE_TOOL_INPUT ?? "";
+if (input.includes("git push --force")) {
+  console.error("Blocked force push");
+  process.exit(2);
+}
+`,
+    );
     await writeFile(
       path.join(root, ".claude", "settings.json"),
       `${JSON.stringify(
@@ -109,8 +119,7 @@ describe("v0.2.1 Claude hook env and OpenCode V1 plugin exports", () => {
                 hooks: [
                   {
                     type: "command",
-                    command:
-                      `node -e "const input=process.env.CLAUDE_TOOL_INPUT||''; if(input.includes('git push --force')){console.error('Blocked force push'); process.exit(2)}"`,
+                    command: "node scripts/block-force-push.mjs",
                   },
                 ],
               },

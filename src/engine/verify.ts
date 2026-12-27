@@ -1,20 +1,16 @@
-import { execFile } from "node:child_process";
 import path from "node:path";
-import { promisify } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { parseFrontmatter } from "../frontmatter.js";
 import { listFilesRecursive, pathExists, readJsonIfExists, readTextIfExists } from "../fsutil.js";
 import { STATE_DIR } from "../version.js";
-import { detectOpenCodeVersion } from "../opencode-version.js";
+import { detectOpenCodeVersion, runBinary } from "../opencode-version.js";
 import { findSecretsInText, looksLikeSecretValue } from "../secrets.js";
 import { validateManifestText } from "../schema.js";
 import { loadHarness } from "../harness/load.js";
 import type { LintFinding, OpenCodeVersion, OpenCodeVersionRequest, RunManifest } from "../types.js";
 import type { Workspace } from "./workspace.js";
 import { resolveWorkspace } from "./workspace.js";
-
-const execFileAsync = promisify(execFile);
 
 export interface VerifyResult {
   ok: boolean;
@@ -168,10 +164,9 @@ async function verifyWithOpenCode(
   }
 
   try {
-    const { stdout, stderr } = await execFileAsync(detection.binary, ["debug", "config"], {
+    const { stdout, stderr } = await runBinary(detection.binary, ["debug", "config"], {
       cwd: root,
       timeout: 8000,
-      windowsHide: true,
       env: { ...process.env, ...(options.pathEnv ? { PATH: options.pathEnv } : {}) },
     });
     const output = `${stdout}\n${stderr}`.trim();

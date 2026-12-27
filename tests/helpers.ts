@@ -1,7 +1,11 @@
+import { execFile } from "node:child_process";
 import { chmod, cp, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 
 const fixturesRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -13,6 +17,22 @@ export async function copyFixture(name: string): Promise<string> {
 
 export async function cleanupDir(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true });
+}
+
+export async function runNpm(
+  args: string[],
+  options: { cwd?: string; timeout?: number } = {},
+): Promise<{ stdout: string; stderr: string }> {
+  if (process.platform === "win32") {
+    const command = ["npm", ...args].map((part) => `"${part.replace(/"/g, '\\"')}"`).join(" ");
+    const result = await execFileAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command], {
+      windowsHide: true,
+      ...options,
+    });
+    return { stdout: String(result.stdout), stderr: String(result.stderr) };
+  }
+  const result = await execFileAsync("npm", args, options);
+  return { stdout: String(result.stdout), stderr: String(result.stderr) };
 }
 
 export async function writeFakeBinary(

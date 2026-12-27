@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileOptions } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import path from "node:path";
@@ -84,6 +84,23 @@ export async function detectOpenCodeVersion(
   };
 }
 
+export async function runBinary(
+  binaryPath: string,
+  args: string[],
+  options: ExecFileOptions = {},
+): Promise<{ stdout: string; stderr: string }> {
+  if (process.platform === "win32" && /\.(cmd|bat)$/i.test(binaryPath)) {
+    const command = [`"${binaryPath}"`, ...args.map((arg) => `"${arg.replace(/"/g, '\\"')}"`)].join(" ");
+    const result = await execFileAsync(process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command], {
+      ...options,
+      windowsHide: true,
+    });
+    return { stdout: String(result.stdout), stderr: String(result.stderr) };
+  }
+  const result = await execFileAsync(binaryPath, args, { ...options, windowsHide: true });
+  return { stdout: String(result.stdout), stderr: String(result.stderr) };
+}
+
 export async function findOnPath(binary: string, pathEnv: string): Promise<string | undefined> {
   const extensions = process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : [""];
   for (const dir of pathEnv.split(path.delimiter)) {
@@ -145,9 +162,8 @@ async function readVersion(
     return runVersion(binaryPath);
   }
   try {
-    const { stdout, stderr } = await execFileAsync(binaryPath, ["--version"], {
+    const { stdout, stderr } = await runBinary(binaryPath, ["--version"], {
       timeout: 4000,
-      windowsHide: true,
     });
     return `${stdout}\n${stderr}`;
   } catch (error) {
