@@ -16,6 +16,7 @@ interface SharedFlags {
   scope?: string;
   json?: boolean;
   target?: string;
+  targets?: string;
   backend?: string;
   preset?: string;
   endpoint?: string;
@@ -69,9 +70,10 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("plan")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
-    .option("--target <csv>", "agents-md,opencode,codex,litellm")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf")
+    .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "llama-swap | ollama | vllm | openrouter | venice | custom", "llama-swap")
-    .option("--preset <preset>", "opencode-litellm | codex-local | portable-all", "portable-all")
+    .option("--preset <preset>", "opencode-litellm | codex-local | portable-all | cursor | aider | windsurf", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--json", "print JSON")
@@ -93,7 +95,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("diff")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
-    .option("--target <csv>", "agents-md,opencode,codex,litellm")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf")
+    .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "backend preset", "llama-swap")
     .option("--preset <preset>", "migration preset", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
@@ -115,7 +118,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("migrate")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
-    .option("--target <csv>", "agents-md,opencode,codex,litellm")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf")
+    .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "backend preset", "llama-swap")
     .option("--preset <preset>", "migration preset", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
@@ -246,7 +250,8 @@ function planOptions(flags: SharedFlags): {
     backend: parseBackend(flags.backend),
     opencodeVersion: parseOpenCodeVersionFlag(flags.opencodeVersion),
   };
-  if (flags.target) options.target = flags.target;
+  if (flags.targets) options.target = flags.targets;
+  else if (flags.target) options.target = flags.target;
   if (flags.endpoint) options.endpoint = flags.endpoint;
   return options;
 }

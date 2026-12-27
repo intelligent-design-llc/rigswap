@@ -22,6 +22,10 @@ const GENERATED_CANDIDATES = [
   ".codex/config.toml",
   "litellm-config.yaml",
   "llama-swap.yaml",
+  ".cursor/mcp.json",
+  ".aider.conf.yml",
+  "CONVENTIONS.md",
+  ".windsurf/mcp_config.json",
 ];
 
 export async function verifyProject(
@@ -44,12 +48,14 @@ export async function verifyProject(
   const generatedDirs = [
     path.join(resolved, ".opencode"),
     path.join(resolved, ".agents"),
+    path.join(resolved, ".cursor"),
+    path.join(resolved, ".windsurf"),
   ];
   for (const dir of generatedDirs) {
     for (const file of await listFilesRecursive(dir)) {
       const relative = path.relative(resolved, file);
       const text = (await readTextIfExists(file)) ?? "";
-      if (file.endsWith(".md")) {
+      if (file.endsWith(".md") || file.endsWith(".mdc")) {
         const parsed = parseFrontmatter(text);
         if (parsed.error) {
           findings.push({
@@ -60,8 +66,16 @@ export async function verifyProject(
           });
         }
       }
-      if (file.endsWith(".json")) {
+      if (file.endsWith(".json") || file.endsWith(".yml") || file.endsWith(".yaml")) {
         findings.push(...validateFile(relative, text));
+      }
+      if (relative.replace(/\\/g, "/").includes(".windsurf/rules/") && text.length > 12_000) {
+        findings.push({
+          id: "windsurf-rule-size",
+          severity: "warning",
+          path: relative,
+          message: "Generated Windsurf rule exceeds the 12000 character limit.",
+        });
       }
       findings.push(...secretLeaks(relative, text));
     }

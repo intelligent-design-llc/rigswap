@@ -161,4 +161,6 @@ export const SKIP_DIR_NAMES = new Set([
   ".opencode",
   ".codex",
   ".agents",
+  ".cursor",
+  ".windsurf",
 ]);

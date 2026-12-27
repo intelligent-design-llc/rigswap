@@ -72,6 +72,7 @@ export async function parseClaudeProject(options: ParseOptions): Promise<Project
     await parseGlobalScope(ir, homeDir, root);
   }
 
+  ir.mcpServers = resolveMcpPrecedence(ir.mcpServers);
   ir.artifacts = buildInventory(ir);
   return ir;
 }
@@ -527,13 +528,34 @@ function detectTransport(
   url: string | undefined,
   command: string | undefined,
 ): McpTransport {
-  if (type === "http" || type === "streamable-http") return "http";
+  if (type === "streamable-http" || type === "streamable_http") return "streamable-http";
+  if (type === "http") return "http";
   if (type === "sse") return "sse";
   if (type === "ws") return "ws";
   if (type === "stdio") return "stdio";
   if (url) return "http";
   if (command) return "stdio";
   return "unknown";
+}
+
+function resolveMcpPrecedence(servers: McpServer[]): McpServer[] {
+  const ranked = [...servers].sort((left, right) => mcpSourceRank(left) - mcpSourceRank(right));
+  const byId = new Map<string, McpServer>();
+  for (const server of ranked) {
+    byId.set(server.id, server);
+  }
+  return [...byId.values()];
+}
+
+function mcpSourceRank(server: McpServer): number {
+  const sourcePath = server.source.path.replace(/\\/g, "/");
+  if (sourcePath.endsWith("/.claude.json") || sourcePath.endsWith(".claude.json")) {
+    return server.source.scope === "repo" ? 3 : 1;
+  }
+  if (sourcePath.endsWith(".mcp.json")) {
+    return 2;
+  }
+  return 0;
 }
 
 function parseHooks(hooks: Record<string, unknown>, source: SourceRef): HookGroup[] {
@@ -557,8 +579,19 @@ function parseHooks(hooks: Record<string, unknown>, source: SourceRef): HookGrou
           };
           const command = asString(handler.command);
           const url = asString(handler.url);
+          const prompt = asString(handler.prompt);
+          const model = asString(handler.model);
           if (command) parsedHandler.command = command;
           if (url) parsedHandler.url = url;
+          if (prompt) parsedHandler.prompt = prompt;
+          if (model) parsedHandler.model = model;
+          if (typeof handler.timeout === "number" && Number.isFinite(handler.timeout)) {
+            parsedHandler.timeout = handler.timeout;
+          }
+          const headers = asStringRecord(handler.headers);
+          if (Object.keys(headers).length > 0) parsedHandler.headers = headers;
+          const allowedEnvVars = asStringArray(handler.allowedEnvVars);
+          if (allowedEnvVars.length > 0) parsedHandler.allowedEnvVars = allowedEnvVars;
           return parsedHandler;
         });
       const parsed: HookGroup = { event, handlers, source };

@@ -1,11 +1,11 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.2  
+**Status:** v0.3  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
-`rigswap` is an open-source migration CLI that moves developers off Claude Code into portable, vendor-neutral open-source harnesses (`AGENTS.md`, OpenCode, Codex / T3 Code) and plug-and-play model routing (LiteLLM, `llama-swap`, Ollama, vLLM, OpenRouter, Venice).
+`rigswap` is an open-source migration CLI that moves developers off Claude Code into portable, vendor-neutral harnesses (`AGENTS.md`, OpenCode, Codex / T3 Code, Cursor, Aider, Windsurf) and plug-and-play model routing (LiteLLM, `llama-swap`, Ollama, vLLM, OpenRouter, Venice).
 
 Not affiliated with or endorsed by Anthropic.
 
@@ -48,14 +48,15 @@ Principles:
 | `.claude/agents/*.md` | `.opencode/agents/` | role prompts | tier alias | Partial |
 | `.mcp.json` | OpenCode V2 `mcp.servers` or V1 `mcp` map | `.codex/config.toml` `[mcp_servers]` | — | Exact |
 | settings permissions | OpenCode `permissions` | approval / sandbox notes | — | Partial |
-| settings hooks | `.opencode/plugins/claude-hooks-compat.ts` | manual | — | Partial for command PreToolUse/PostToolUse; `[PARTIAL]` otherwise |
+| settings hooks | `.opencode/plugins/claude-hooks-compat.ts` | manual | — | Command and HTTP PreToolUse/PostToolUse execute; prompt hooks `[PARTIAL]` |
 | model / env | `providers.litellm` | `[model_providers.litellm]` | `litellm-config.yaml` | Exact |
 
 MCP transforms:
 
 1. stdio `command` + `args[]` → OpenCode `type: "local"`, `command: [cmd, ...args]`, `env` → `environment`
-2. HTTP/SSE → OpenCode `type: "remote"`, `url`, `headers`
-3. `${VAR}` → `{env:VAR}` in OpenCode; Codex uses `env_vars` / `env_http_headers`
+2. HTTP/SSE/streamable-http → OpenCode `type: "remote"`, `url`, `headers`; Cursor and Windsurf keep `url` / `serverUrl`
+3. `${VAR}` → `{env:VAR}` in OpenCode, `${env:VAR}` in Cursor/Windsurf; Codex uses `env_vars` / `env_http_headers`
+4. Project `~/.claude.json` MCP entries override `.mcp.json`, which override global `~/.claude.json`
 
 ---
 
@@ -84,9 +85,9 @@ Backends: `llama-swap` (`:8081/v1`), Ollama (`:11434/v1`), vLLM (`:8000/v1`), Op
 | `rigswap verify [path]` | No |
 | `rigswap rollback [backup-id]` | Yes, restore and prune the used snapshot |
 
-Flags: `--scope repo\|global\|all`, `--target <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`.
+Flags: `--scope repo\|global\|all`, `--target` / `--targets <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`.
 
-Presets: `portable-all` (default), `opencode-litellm`, `codex-local`.
+Presets: `portable-all` (default), `opencode-litellm`, `codex-local`, `cursor`, `aider`, `windsurf`.
 
 Exit codes: `0` OK, `1` runtime/parse/verify error or `scan` `[error]`-level lint findings (such as plaintext secrets), `2` invalid CLI usage, `3` `--strict` warnings.
 
@@ -101,13 +102,13 @@ src/
   parsers/claude.ts
   lint.ts
   mappers.ts
-  emitters/{agents-md,opencode,codex,litellm}.ts
+  emitters/{agents-md,opencode,codex,litellm,cursor,aider,windsurf}.ts
   engine/{scan,plan,diff,migrate,verify,rollback}.ts
 ```
 
 Stack: TypeScript, Node 22+, ESM, strict mode.
 
-v0.2 ships repo-scope migration plus `--scope` discovery, OpenCode V1 and V2 `opencode.json` emitters (`--opencode-version`), Codex MCP/provider TOML, LiteLLM routing, executable Claude command-hook plugins, and subagent inheritance of project `deny` rules. Live `/v1/models` checks and `sync`/`doctor` are later work.
+v0.3 adds Cursor, Aider, and Windsurf adapters, HTTP/prompt hook translation, expanded MCP transports, and npm OIDC Trusted Publishing. Live `/v1/models` checks and `sync`/`doctor` are later work.
 
 ---
 

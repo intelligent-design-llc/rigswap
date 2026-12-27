@@ -2,6 +2,7 @@ import path from "node:path";
 import { stringify as stringifyToml } from "smol-toml";
 import { envVarNameFromRef, looksLikeSecretValue, placeholderEnvName } from "../secrets.js";
 import { logicalTierFor, type BackendPreset } from "../mappers.js";
+import { isRemoteTransport, mapMcpArgs, mapMcpUrl, oauthRecord } from "../mcp.js";
 import type { PlanItem, PlannedFile, ProjectIR } from "../types.js";
 
 export interface CodexEmission {
@@ -30,7 +31,7 @@ export function emitCodex(ir: ProjectIR, backend: BackendPreset): CodexEmission 
   if (ir.mcpServers.length > 0) {
     const mcpServers: Record<string, unknown> = {};
     for (const server of ir.mcpServers) {
-      if (server.transport === "stdio" || server.command) {
+      if (!isRemoteTransport(server.transport) && (server.transport === "stdio" || server.command)) {
         const env: Record<string, string> = {};
         const envVars: string[] = [];
         for (const [key, value] of Object.entries(server.env)) {
@@ -47,9 +48,10 @@ export function emitCodex(ir: ProjectIR, backend: BackendPreset): CodexEmission 
         }
         mcpServers[server.id] = {
           command: server.command ?? "",
-          args: server.args,
+          args: mapMcpArgs(server, "codex"),
           ...(Object.keys(env).length > 0 ? { env } : {}),
           ...(envVars.length > 0 ? { env_vars: [...new Set(envVars)] } : {}),
+          ...(server.cwd ? { cwd: server.cwd } : {}),
         };
       } else {
         const httpHeaders: Record<string, string> = {};
@@ -72,11 +74,20 @@ export function emitCodex(ir: ProjectIR, backend: BackendPreset): CodexEmission 
           }
           httpHeaders[key] = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "");
         }
+        const oauth = oauthRecord(server);
+        const oauthClientId =
+          oauth && typeof oauth.clientId === "string"
+            ? envVarNameFromRef(oauth.clientId) ?? oauth.clientId
+            : oauth && typeof oauth.client_id === "string"
+              ? envVarNameFromRef(oauth.client_id) ?? oauth.client_id
+              : undefined;
         mcpServers[server.id] = {
-          url: server.url ?? "",
+          url: mapMcpUrl(server, "codex"),
+          ...(server.transport === "sse" ? { transport: "sse" } : {}),
           ...(bearerTokenEnvVar ? { bearer_token_env_var: bearerTokenEnvVar } : {}),
           ...(Object.keys(httpHeaders).length > 0 ? { http_headers: httpHeaders } : {}),
           ...(Object.keys(envHttpHeaders).length > 0 ? { env_http_headers: envHttpHeaders } : {}),
+          ...(oauthClientId ? { oauth_client_id: oauthClientId } : {}),
         };
       }
     }
