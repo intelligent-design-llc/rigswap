@@ -117,6 +117,53 @@ export function detectTier(model: string | undefined): ModelTier | undefined {
   return undefined;
 }
 
+export function detectLogicalTier(model: string | undefined): LogicalTier | undefined {
+  if (!model) {
+    return undefined;
+  }
+  const claude = detectTier(model);
+  if (claude) {
+    return logicalTierFor(claude);
+  }
+  const value = model.toLowerCase().replace(/^(openai|azure|codex)\//, "");
+  if (
+    value.includes("mini") ||
+    value.includes("nano") ||
+    value.includes("haiku") ||
+    value === "o4-mini" ||
+    value.startsWith("o4-mini") ||
+    value.startsWith("o3-mini") ||
+    value.startsWith("codex-mini")
+  ) {
+    return "local-fast";
+  }
+  if (
+    value === "o3" ||
+    value.startsWith("o3-") ||
+    value === "o1" ||
+    value.startsWith("o1-") ||
+    value === "o4" ||
+    value.startsWith("o4-") ||
+    value.startsWith("gpt-5") ||
+    value.includes("codex-max") ||
+    value.includes("reasoning") ||
+    value.includes("opus")
+  ) {
+    return "local-reasoning";
+  }
+  if (
+    value.includes("codex") ||
+    value.includes("gpt-4") ||
+    value.includes("gpt-4o") ||
+    value.includes("gpt-4.1") ||
+    value.includes("sonnet") ||
+    value.includes("coder")
+  ) {
+    return "local-coder";
+  }
+  return undefined;
+}
+
 export function logicalTierFor(tier: ModelTier | undefined): LogicalTier {
   switch (tier) {
     case "haiku":
@@ -133,15 +180,26 @@ export function logicalTierFor(tier: ModelTier | undefined): LogicalTier {
   }
 }
 
+export function logicalTierFromModel(model: { raw?: string; tier?: ModelTier; logicalTier?: LogicalTier } | undefined): LogicalTier {
+  if (model?.logicalTier) {
+    return model.logicalTier;
+  }
+  if (model?.tier) {
+    return logicalTierFor(model.tier);
+  }
+  const detected = detectLogicalTier(model?.raw);
+  return detected ?? "local-coder";
+}
+
 export function rewriteModelRef(model: string | undefined, providerId = "litellm"): string | undefined {
   if (!model) {
     return undefined;
   }
-  const tier = detectTier(model);
-  if (!tier) {
+  const logical = detectLogicalTier(model);
+  if (!logical) {
     return model;
   }
-  return `${providerId}/${logicalTierFor(tier)}`;
+  return `${providerId}/${logical}`;
 }
 
 export interface MappedSecretValue {

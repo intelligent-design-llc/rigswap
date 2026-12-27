@@ -1,0 +1,27 @@
+{
+  "servers": {
+    "github": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_TOKEN": "${env:GITHUB_TOKEN}"
+      }
+    },
+    "prompted": {
+      "type": "http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:docs-token}"
+      }
+    },
+    "leaky": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "example-mcp"],
+      "env": {
+        "API_KEY": "sk-fakeCopilotSecretValueForRedactionTests99"
+      }
+    }
+  }
+}

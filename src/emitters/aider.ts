@@ -1,6 +1,6 @@
 import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
-import { logicalTierFor, type BackendPreset } from "../mappers.js";
+import { logicalTierFromModel, type BackendPreset } from "../mappers.js";
 import type { PlanItem, PlannedFile, ProjectIR } from "../types.js";
 import { MANAGED_END, MANAGED_START } from "../version.js";
 
@@ -21,7 +21,7 @@ export function emitAider(ir: ProjectIR, backend: BackendPreset): AiderEmission 
     notes: "Aider reads CONVENTIONS.md as a read-only conventions file.",
   });
 
-  const defaultTier = logicalTierFor(ir.model?.tier ?? "sonnet");
+  const defaultTier = logicalTierFromModel(ir.model);
   const config = {
     read: ["AGENTS.md", "CONVENTIONS.md"],
     model: `openai/${defaultTier}`,

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { emitAgentsMd } from "../emitters/agents-md.js";
 import { emitAider } from "../emitters/aider.js";
 import { emitCodex } from "../emitters/codex.js";
@@ -7,10 +8,13 @@ import { emitOpenCode } from "../emitters/opencode.js";
 import { emitWindsurf } from "../emitters/windsurf.js";
 import { resolveBackend } from "../mappers.js";
 import { detectOpenCodeVersion } from "../opencode-version.js";
+import { collectSourcePaths } from "../parsers/merge.js";
 import type {
   BackendId,
   MigrationPlan,
   OpenCodeVersionRequest,
+  PlanItem,
+  PlannedFile,
   PresetId,
   ScanResult,
   TargetId,
@@ -80,18 +84,51 @@ export async function planMigration(
     items.push(...emitted.items);
   }
 
+  const guarded = guardSourceOverwrites(scan, dedupeFiles(files), items);
+
   return {
     root: scan.root,
     preset: options.preset,
     backend: options.backend,
     targets,
-    items,
-    files: dedupeFiles(files),
+    items: guarded.items,
+    files: guarded.files,
     findings: scan.findings,
     score: scan.score,
     opencodeVersion: detection.version,
+    sources: scan.sources,
+    ...(guarded.skipped.length > 0 ? { skippedSourceFiles: guarded.skipped } : {}),
     ...(detection.note ? { opencodeVersionNote: detection.note } : {}),
   };
+}
+
+function guardSourceOverwrites(
+  scan: ScanResult,
+  files: PlannedFile[],
+  items: PlanItem[],
+): { files: PlannedFile[]; items: PlanItem[]; skipped: string[] } {
+  const protectedAbs = new Set(
+    (scan.ir.protectedPaths ?? collectSourcePaths(scan.ir)).map((filePath) => path.resolve(filePath)),
+  );
+  const skipped: string[] = [];
+  const kept: PlannedFile[] = [];
+  for (const file of files) {
+    if (protectedAbs.has(path.resolve(file.absolutePath))) {
+      skipped.push(file.path);
+      continue;
+    }
+    kept.push(file);
+  }
+  const nextItems = [...items];
+  for (const skippedPath of skipped) {
+    nextItems.push({
+      source: skippedPath,
+      destination: skippedPath,
+      fidelity: "exact",
+      notes: `Skipped writing ${skippedPath} because it is an original source file for ${scan.sources.join(", ")}. The source rig is left untouched.`,
+    });
+  }
+  return { files: kept, items: nextItems, skipped };
 }
 
 function dedupeFiles<T extends { path: string }>(files: T[]): T[] {

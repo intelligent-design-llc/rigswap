@@ -4,6 +4,15 @@ export type OpenCodeVersion = "v1" | "v2";
 
 export type OpenCodeVersionRequest = "auto" | OpenCodeVersion;
 
+export type SourceId = "claude" | "codex" | "cursor" | "windsurf" | "copilot";
+
+export type FromMode = "auto" | "all" | SourceId;
+
+export interface FromSelection {
+  requested: string;
+  sources: SourceId[] | "auto";
+}
+
 export type TargetId =
   | "agents-md"
   | "opencode"
@@ -25,6 +34,7 @@ export type PresetId =
   | "opencode-litellm"
   | "codex-local"
   | "portable-all"
+  | "open-source"
   | "cursor"
   | "aider"
   | "windsurf";
@@ -151,6 +161,7 @@ export interface HookGroup {
 export interface ModelRef {
   raw: string;
   tier?: ModelTier;
+  logicalTier?: LogicalTier;
 }
 
 export interface SettingsFileRef {
@@ -183,6 +194,9 @@ export interface ProjectIR {
   artifacts: ArtifactInventoryItem[];
   settingsFiles: SettingsFileRef[];
   unconverted: UnconvertedFeature[];
+  sources?: SourceId[];
+  protectedPaths?: string[];
+  parseFindings?: LintFinding[];
 }
 
 export interface ArtifactInventoryItem {
@@ -222,6 +236,8 @@ export interface MigrationPlan {
   score: number;
   opencodeVersion: OpenCodeVersion;
   opencodeVersionNote?: string;
+  sources?: SourceId[];
+  skippedSourceFiles?: string[];
 }
 
 export interface ScanResult {
@@ -230,6 +246,8 @@ export interface ScanResult {
   ir: ProjectIR;
   findings: LintFinding[];
   score: number;
+  sources: SourceId[];
+  from: string;
 }
 
 export interface BackupManifest {
@@ -263,4 +281,5 @@ export interface CliOptions {
   dryRun: boolean;
   yes: boolean;
   strict: boolean;
+  from: string;
 }

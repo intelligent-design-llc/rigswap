@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "docs": {
+      "serverUrl": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${DOCS_TOKEN}"
+      }
+    },
+    "leaky": {
+      "command": "npx",
+      "args": ["-y", "example-mcp"],
+      "env": {
+        "API_KEY": "sk-fakeWindsurfSecretValueForRedactionTests99"
+      }
+    }
+  }
+}

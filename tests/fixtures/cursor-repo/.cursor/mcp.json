@@ -1,0 +1,32 @@
+{
+  "mcpServers": {
+    "stdio-demo": {
+      "command": "npx",
+      "args": ["-y", "demo-mcp"],
+      "env": {
+        "DEMO_TOKEN": "${DEMO_TOKEN}"
+      }
+    },
+    "sse-demo": {
+      "type": "sse",
+      "url": "https://mcp.example.com/sse",
+      "headers": {
+        "Authorization": "Bearer ${SSE_TOKEN}"
+      }
+    },
+    "http-demo": {
+      "type": "streamable-http",
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${HTTP_TOKEN}"
+      }
+    },
+    "leaky": {
+      "command": "npx",
+      "args": ["-y", "example-mcp"],
+      "env": {
+        "API_KEY": "sk-fakeCursorSecretValueForRedactionTests99"
+      }
+    }
+  }
+}

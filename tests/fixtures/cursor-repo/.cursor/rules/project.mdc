@@ -1,0 +1,6 @@
+---
+description: Project instructions
+alwaysApply: true
+---
+
+Use npm test before opening a pull request.

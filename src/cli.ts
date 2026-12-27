@@ -3,7 +3,7 @@ import path from "node:path";
 import { Command } from "commander";
 import { diffPlan } from "./engine/diff.js";
 import { migratePlan } from "./engine/migrate.js";
-import { parseBackend, parseOpenCodeVersionFlag, parsePreset, parseScope } from "./engine/options.js";
+import { parseBackend, parseFrom, parseOpenCodeVersionFlag, parsePreset, parseScope } from "./engine/options.js";
 import { planMigration } from "./engine/plan.js";
 import { rollbackMigration } from "./engine/rollback.js";
 import { scanProject } from "./engine/scan.js";
@@ -24,13 +24,14 @@ interface SharedFlags {
   yes?: boolean;
   strict?: boolean;
   opencodeVersion?: string;
+  from?: string;
 }
 
 export async function runCli(argv = process.argv): Promise<number> {
   const program = new Command();
   program
     .name("rigswap")
-    .description("Migrate Claude Code setups into portable open-source harnesses.")
+    .description("Migrate commercial agent rigs into portable open-source harnesses.")
     .version(VERSION)
     .showHelpAfterError()
     .addHelpText(
@@ -42,6 +43,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("scan")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot or CSV", "auto")
     .option("--json", "print JSON")
     .option("--strict", "exit 3 when warnings are present")
     .addHelpText(
@@ -49,12 +51,14 @@ export async function runCli(argv = process.argv): Promise<number> {
       "\nExit codes:\n  0  scan completed with no [error]-level findings\n  1  one or more [error]-level lint findings are present (for example plaintext secrets or invalid JSON)\n  3  --strict and one or more warnings are present\n",
     )
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const scan = await scanProject(targetPath, parseScope(flags.scope));
+      const scan = await scanProject(targetPath, parseScope(flags.scope), undefined, parseFrom(flags.from));
       if (flags.json) {
         process.stdout.write(
           jsonDump({
             root: scan.root,
             scope: scan.scope,
+            sources: scan.sources,
+            from: scan.from,
             score: scan.score,
             artifacts: scan.ir.artifacts,
             findings: scan.findings,
@@ -70,15 +74,16 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("plan")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot or CSV", "auto")
     .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf")
     .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "llama-swap | ollama | vllm | openrouter | venice | custom", "llama-swap")
-    .option("--preset <preset>", "opencode-litellm | codex-local | portable-all | cursor | aider | windsurf", "portable-all")
+    .option("--preset <preset>", "opencode-litellm | codex-local | portable-all | open-source | cursor | aider | windsurf", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const scan = await scanProject(targetPath, parseScope(flags.scope));
+      const scan = await scanProject(targetPath, parseScope(flags.scope), undefined, parseFrom(flags.from));
       const plan = await planMigration(scan, planOptions(flags));
       const diffs = await diffPlan(plan);
       if (flags.json) {
@@ -95,6 +100,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("diff")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot or CSV", "auto")
     .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf")
     .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "backend preset", "llama-swap")
@@ -103,7 +109,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const scan = await scanProject(targetPath, parseScope(flags.scope));
+      const scan = await scanProject(targetPath, parseScope(flags.scope), undefined, parseFrom(flags.from));
       const plan = await planMigration(scan, planOptions(flags));
       const diffs = await diffPlan(plan);
       if (flags.json) {
@@ -118,6 +124,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("migrate")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot or CSV", "auto")
     .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf")
     .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "backend preset", "llama-swap")
@@ -131,7 +138,7 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (!flags.dryRun && !flags.yes) {
         throw new UsageError("Refusing to migrate without --yes or --dry-run.");
       }
-      const scan = await scanProject(targetPath, parseScope(flags.scope));
+      const scan = await scanProject(targetPath, parseScope(flags.scope), undefined, parseFrom(flags.from));
       const plan = await planMigration(scan, planOptions(flags));
       writeOpenCodeNote(plan.opencodeVersionNote, Boolean(flags.json));
       const result = await migratePlan(plan, { dryRun: Boolean(flags.dryRun) });
@@ -207,7 +214,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     });
 
   program.action(async () => {
-    const scan = await scanProject(".", "repo");
+    const scan = await scanProject(".", "repo", undefined, parseFrom("auto"));
     process.stdout.write(formatScan(scan));
     process.stdout.write("Run `rigswap plan` to preview a migration, or `rigswap migrate --yes` to apply.\n");
   });
@@ -289,6 +296,8 @@ function summarizePlan(plan: Awaited<ReturnType<typeof planMigration>>) {
     })),
     findings: plan.findings,
     opencodeVersion: plan.opencodeVersion,
+    sources: plan.sources,
+    skippedSourceFiles: plan.skippedSourceFiles,
   };
 }
 

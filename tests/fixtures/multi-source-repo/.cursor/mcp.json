@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "shared": {
+      "command": "npx",
+      "args": ["-y", "cursor-mcp"]
+    },
+    "cursor-only": {
+      "command": "npx",
+      "args": ["-y", "cursor-only"]
+    }
+  }
+}

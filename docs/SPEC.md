@@ -1,13 +1,13 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.3  
+**Status:** v0.4  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
-`rigswap` is an open-source migration CLI that moves developers off Claude Code into portable, vendor-neutral harnesses (`AGENTS.md`, OpenCode, Codex / T3 Code, Cursor, Aider, Windsurf) and plug-and-play model routing (LiteLLM, `llama-swap`, Ollama, vLLM, OpenRouter, Venice).
+`rigswap` is an open-source migration CLI that moves developers off commercial agent rigs (Claude Code, OpenAI Codex CLI, Cursor, Windsurf, GitHub Copilot) into portable, vendor-neutral harnesses (`AGENTS.md`, OpenCode, Aider, Codex / T3 Code, Cursor, Windsurf) and plug-and-play model routing (LiteLLM, `llama-swap`, Ollama, vLLM, OpenRouter, Venice).
 
-Not affiliated with or endorsed by Anthropic.
+Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, or GitHub/Microsoft.
 
 This document updates the earlier working-name draft (`offclaude` / `declaude`) to the locked project name `rigswap`.
 
@@ -26,8 +26,8 @@ Developers leaving Claude Code want a portable harness layer that plugs into any
 Principles:
 
 1. **Zero-friction first run:** `npx rigswap` scans the current repo.
-2. **Portable Harness IR first:** parsers write a vendor-neutral `ProjectIR`; emitters never read Claude files directly.
-3. **Non-destructive by default:** never delete or mutate `CLAUDE.md`, `.claude/`, or `.mcp.json`. Existing target files are snapshotted to `.rigswap/backups/<id>/`.
+2. **Portable Harness IR first:** parsers write a vendor-neutral `ProjectIR`; emitters never read source-rig files directly.
+3. **Non-destructive by default:** never delete or mutate original Claude, Codex, Cursor, Windsurf, or Copilot source files. Existing target files are snapshotted to `.rigswap/backups/<id>/`. When a source is also a selected target, `plan` skips writing back over the active source.
 4. **Idempotent and deterministic:** re-running `migrate` produces identical output. Managed Markdown uses `<!-- rigswap:managed -->` markers. `.rigswap/manifest.json` stores content hashes.
 5. **Lifecycle:** `scan -> plan -> diff -> migrate -> verify -> rollback`.
 6. **Honest fidelity:** every artifact is `exact`, `partial`, or `manual`.
@@ -64,9 +64,9 @@ MCP transforms:
 
 | Claude tier | Logical tier | Local default |
 |---|---|---|
-| haiku / `claude-haiku-*` | `local-fast` | 7B–14B instruct |
-| sonnet / `claude-sonnet-*` | `local-coder` | 27B–32B coder |
-| opus / `claude-opus-*` | `local-reasoning` | 30B–70B or coder fallback |
+| haiku / `claude-haiku-*` / `o4-mini` / `gpt-5-mini` / `codex-mini` | `local-fast` | 7B–14B instruct |
+| sonnet / `claude-sonnet-*` / `gpt-4o` / `gpt-4.1` | `local-coder` | 27B–32B coder |
+| opus / `claude-opus-*` / `o3` / `gpt-5*` / `codex-*` | `local-reasoning` | 30B–70B or coder fallback |
 
 `litellm-config.yaml` publishes those logical names and aliases the Claude IDs through `router_settings.model_group_alias`. API keys are always `os.environ/<VAR>`.
 
@@ -85,9 +85,9 @@ Backends: `llama-swap` (`:8081/v1`), Ollama (`:11434/v1`), vLLM (`:8000/v1`), Op
 | `rigswap verify [path]` | No |
 | `rigswap rollback [backup-id]` | Yes, restore and prune the used snapshot |
 
-Flags: `--scope repo\|global\|all`, `--target` / `--targets <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`.
+Flags: `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot` or CSV, `--target` / `--targets <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`.
 
-Presets: `portable-all` (default), `opencode-litellm`, `codex-local`, `cursor`, `aider`, `windsurf`.
+Presets: `portable-all` (default), `open-source`, `opencode-litellm`, `codex-local`, `cursor`, `aider`, `windsurf`.
 
 Exit codes: `0` OK, `1` runtime/parse/verify error or `scan` `[error]`-level lint findings (such as plaintext secrets), `2` invalid CLI usage, `3` `--strict` warnings.
 
@@ -99,7 +99,7 @@ Exit codes: `0` OK, `1` runtime/parse/verify error or `scan` `[error]`-level lin
 src/
   cli.ts
   ir via types.ts
-  parsers/claude.ts
+  parsers/{claude,codex,cursor,windsurf,copilot,detect,merge}.ts
   lint.ts
   mappers.ts
   emitters/{agents-md,opencode,codex,litellm,cursor,aider,windsurf}.ts
@@ -108,13 +108,14 @@ src/
 
 Stack: TypeScript, Node 22+, ESM, strict mode.
 
-v0.3 adds Cursor, Aider, and Windsurf adapters, HTTP/prompt hook translation, expanded MCP transports, and npm OIDC Trusted Publishing. Live `/v1/models` checks and `sync`/`doctor` are later work.
+v0.4 adds multi-source parsers (`--from`), an `open-source` preset, Codex/Cursor/Windsurf/Copilot ingestion into the neutral IR, and source-overwrite guards. Live `/v1/models` checks and `sync`/`doctor` are later work.
 
 ---
 
 ## 6. Lint
 
-- malformed YAML frontmatter
+- malformed YAML frontmatter, JSON, TOML, or MDC
+- source conflicts when multiple commercial rigs are present
 - Claude `@path` imports (scan and plan warn that they are Claude-specific and should be reviewed or inlined)
 - machine-local `.claude/settings.local.json` (inventoried, not merged into shared `opencode.json`)
 - `paths` vs `globs`

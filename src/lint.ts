@@ -5,7 +5,7 @@ import type { LintFinding, ProjectIR } from "./types.js";
 import { pathExists, readJsonIfExists, readTextIfExists } from "./fsutil.js";
 
 export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
-  const findings: LintFinding[] = [];
+  const findings: LintFinding[] = [...(ir.parseFindings ?? [])];
 
   for (const doc of ir.instructions) {
     if (doc.content.length > WINDSURF_RULE_CHAR_LIMIT) {
@@ -284,6 +284,18 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
     const text = await readTextIfExists(mcpPath);
     if (text) {
       findings.push(...secretFindings(mcpPath, text));
+    }
+    if (mcpPath.endsWith(".json") && (await pathExists(mcpPath))) {
+      try {
+        await readJsonIfExists(mcpPath);
+      } catch {
+        findings.push({
+          id: "invalid-json",
+          severity: "error",
+          path: mcpPath,
+          message: "MCP config is not valid JSON.",
+        });
+      }
     }
   }
 

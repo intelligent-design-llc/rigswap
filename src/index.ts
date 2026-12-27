@@ -1,4 +1,10 @@
 export { parseClaudeProject } from "./parsers/claude.js";
+export { parseCodexProject } from "./parsers/codex.js";
+export { parseCursorProject } from "./parsers/cursor.js";
+export { parseWindsurfProject } from "./parsers/windsurf.js";
+export { parseCopilotProject } from "./parsers/copilot.js";
+export { parseProject, detectSources } from "./parsers/index.js";
+export { parseFrom } from "./engine/options.js";
 export { lintProject, scoreCompatibility } from "./lint.js";
 export { scanProject } from "./engine/scan.js";
 export { planMigration } from "./engine/plan.js";

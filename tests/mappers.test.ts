@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseFrontmatter } from "../src/frontmatter.js";
-import { detectTier, logicalTierFor, mapSecretValue, rewriteModelRef } from "../src/mappers.js";
+import { detectLogicalTier, detectTier, logicalTierFor, mapSecretValue, rewriteModelRef } from "../src/mappers.js";
 import { redactSecrets } from "../src/secrets.js";
 
 describe("mappers and secrets", () => {
@@ -9,6 +9,15 @@ describe("mappers and secrets", () => {
     expect(detectTier("claude-sonnet-4-5")).toBe("sonnet");
     expect(logicalTierFor("haiku")).toBe("local-fast");
     expect(rewriteModelRef("haiku")).toBe("litellm/local-fast");
+  });
+
+  it("maps Codex and OpenAI commercial models onto local tiers", () => {
+    expect(detectLogicalTier("o3")).toBe("local-reasoning");
+    expect(detectLogicalTier("o4-mini")).toBe("local-fast");
+    expect(detectLogicalTier("gpt-5")).toBe("local-reasoning");
+    expect(detectLogicalTier("gpt-5-mini")).toBe("local-fast");
+    expect(detectLogicalTier("gpt-4o")).toBe("local-coder");
+    expect(rewriteModelRef("gpt-5")).toBe("litellm/local-reasoning");
   });
 
   it("rewrites env refs and never keeps plaintext MCP secrets", () => {

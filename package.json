@@ -1,7 +1,7 @@
 {
   "name": "rigswap",
-  "version": "0.3.0",
-  "description": "Migrate Claude Code setups into portable open-source harnesses and plug-and-play model routing.",
+  "version": "0.4.0",
+  "description": "Migrate Claude Code, Codex CLI, Cursor, Windsurf, and GitHub Copilot setups into portable open-source harnesses and local model routing.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -33,15 +33,17 @@
   },
   "keywords": [
     "claude-code",
-    "agents.md",
-    "opencode",
     "codex",
     "cursor",
-    "aider",
     "windsurf",
+    "github-copilot",
+    "agents.md",
+    "opencode",
+    "aider",
     "litellm",
     "mcp",
     "migration",
+    "open-source",
     "cli"
   ],
   "repository": {

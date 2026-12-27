@@ -1,0 +1,7 @@
+---
+description: Testing rules
+globs: "**/*.test.ts"
+alwaysApply: false
+---
+
+Keep tests deterministic.
