@@ -1,0 +1,6 @@
+---
+description: Project conventions
+alwaysApply: true
+---
+
+Keep public APIs documented. Run unit tests for files under tests/.

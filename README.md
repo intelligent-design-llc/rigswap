@@ -1,18 +1,32 @@
 # rigswap
 
-Migrate commercial agent rigs into portable, vendor-neutral open-source harnesses.
+Unify commercial and open-source agent rigs into a portable harness with local model routing.
 
-`rigswap` reads Claude Code, OpenAI Codex CLI, Cursor, Windsurf, and GitHub Copilot setups, builds a portable intermediate representation, and writes configs for `AGENTS.md`, OpenCode, Aider, LiteLLM-backed local/open model routing (`llama-swap`, Ollama, vLLM, OpenRouter, Venice), plus optional Codex, Cursor, and Windsurf adapters.
+`rigswap` reads Claude Code, OpenAI Codex CLI, Cursor, Windsurf, GitHub Copilot, Cline / Roo Code, Continue.dev, and Goose setups, builds a canonical `rigswap.yaml` harness, and writes configs for `AGENTS.md`, OpenCode, Aider, LiteLLM-backed local/open model routing (`llama-swap`, Ollama, vLLM, LiteLLM, OpenRouter, Venice), plus Codex, Cursor, Windsurf, Cline, Continue, and Goose adapters.
 
-Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, or GitHub/Microsoft.
+Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/Microsoft, Cline, Continue.dev, or Block/Goose.
 
 ## Quickstart
 
+![rigswap v0.5.0 demo](docs/rigswap-demo.gif)
+
 ```bash
-npx rigswap
+npx rigswap demo
 ```
 
-That scans the current repo and auto-detects every supported source. Preview and apply with:
+That copies a bundled multi-rig sandbox into a temp directory and runs `scan -> init -> sync -> drift -> verify`. In an interactive terminal, `npx rigswap` starts the wizard. In CI or other non-TTY shells, `npx rigswap` prints help.
+
+Canonical harness workflow:
+
+```bash
+npx rigswap scan
+npx rigswap init --yes --preset open-source
+npx rigswap sync --yes
+npx rigswap drift
+npx rigswap verify
+```
+
+One-shot migration is still supported:
 
 ```bash
 npx rigswap plan --preset open-source
@@ -30,18 +44,28 @@ npx rigswap rollback --yes
 
 | Command | What it does |
 |---|---|
-| `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot` or a CSV. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
+| `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or a CSV. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
 | `rigswap plan [path]` | Deterministic file plan and unified diff. `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--json` |
 | `rigswap diff [path]` | Unified diff of planned changes. `--from`, `--opencode-version` |
 | `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--opencode-version` |
 | `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks that emitted files contain no plaintext secrets, validates Cursor / Aider / Windsurf MCP configs, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH |
 | `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. `--yes` / `-y`, `--path` |
+| `rigswap init [path]` | Scan existing rigs (`--from auto` by default) and write canonical `rigswap.yaml`. `--yes`, `--force`, `--backend`, `--preset`, `--target` / `--targets` |
+| `rigswap sync [path]` | Regenerate enabled targets from `rigswap.yaml`, snapshot overwritten files, and record SHA-256 checksums in `.rigswap/state.json`. `--dry-run` / `--plan`, `--yes` |
+| `rigswap drift [path]` | Compare managed files with `.rigswap/state.json` and `rigswap.yaml`. Reports `in-sync`, `modified`, `missing`, or `stale`. `--json`. Exits `1` on drift. |
+| `rigswap doctor [path]` | Report harness CLIs on PATH and env-var names referenced by the manifest (set vs missing). `--live` probes `/v1/models` with Ollama `/api/tags` fallback. `--backend`, `--endpoint`, `--timeout`, `--apply` |
+| `rigswap wizard [path]` | Interactive TTY flow: detect sources, choose preset/backend, optional live probe, preview, write `rigswap.yaml`, and sync |
+| `rigswap demo` | Copy `examples/multi-rig-sandbox/` into a temp dir (or `--dir`) and run the canonical walkthrough |
 
-`migrate` is non-destructive toward source rigs: original Claude, Codex, Cursor, Windsurf, and Copilot files stay in place. When a source is also a target (for example `--from codex` with `portable-all`), `plan` skips writing back over the active source files. Re-running `migrate` is idempotent.
+`migrate` and `sync` are non-destructive toward source rigs: original Claude, Codex, Cursor, Windsurf, Copilot, Cline, Continue, and Goose files stay in place. When a source is also a target (for example `--from codex` with `portable-all`), `plan` skips writing back over the active source files. Re-running `migrate` or `sync` is idempotent.
+
+## Canonical harness (`rigswap.yaml`)
+
+`rigswap.yaml` is the human-readable source of truth after `init`. It stores instructions, rules, skills, commands, subagents, MCP servers, hooks, model role aliases (`local-reasoning`, `local-coder`, `local-fast`), backend config, and enabled targets. MCP and backend secrets appear only as environment-variable references such as `${GITHUB_TOKEN}`. Edit the manifest, then run `rigswap sync --yes`.
 
 ## Sources
 
-`--from auto` (default) detects every supported source in the project, and user-scope files when `--scope all` is used. Detected sources are listed in `scan` output and merged into one IR. Duplicate or conflicting artifacts become lint warnings.
+`--from auto` (default) detects every supported source in the project, and user-scope files when `--scope all` is used. `--from` also accepts `cline`, `continue`, and `goose`. Detected sources are listed in `scan` output and merged into one IR. Duplicate or conflicting artifacts become lint warnings.
 
 | Source | Parsed artifacts |
 |---|---|
@@ -50,6 +74,9 @@ npx rigswap rollback --yes
 | Cursor | `.cursor/rules/*.mdc`, `.cursorrules`, `.cursor/mcp.json`, `.cursor/commands/`, `.cursor/skills/` |
 | Windsurf | `.windsurf/rules/*.md`, `.windsurfrules`, `.windsurf/workflows/`, `.windsurf/mcp_config.json` |
 | GitHub Copilot | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, `.github/prompts/*.prompt.md`, `.vscode/mcp.json` |
+| Cline / Roo Code | `.clinerules/`, `.cline/rules/`, `.roo/rules/`, `.roo/mcp.json` |
+| Continue.dev | `.continue/rules/`, `.continue/config.yaml` |
+| Goose | `.goosehints`, `.goose/config.yaml` |
 
 A Claude-only repo keeps the v0.3 Claude parser path, so existing Claude migrations stay unchanged.
 
@@ -70,13 +97,15 @@ Presets:
 
 - `portable-all` (default): `AGENTS.md` + OpenCode + Codex + LiteLLM
 - `open-source`: `AGENTS.md` + OpenCode + LiteLLM + Aider
+- `open-source-all`: `open-source` plus Cline / Roo Code, Continue.dev, and Goose
 - `opencode-litellm`: `AGENTS.md` + OpenCode + LiteLLM
 - `codex-local`: `AGENTS.md` + Codex + LiteLLM
 - `cursor`: `AGENTS.md` + Cursor rules, commands, and MCP
 - `aider`: `AGENTS.md` + `CONVENTIONS.md` + `.aider.conf.yml`
 - `windsurf`: `AGENTS.md` + Windsurf rules, workflows, and MCP
+- `cline` / `continue` / `goose`: `AGENTS.md` plus that adapter
 
-`--target` / `--targets` accepts a CSV of `agents-md`, `opencode`, `codex`, `litellm`, `cursor`, `aider`, `windsurf`.
+`--target` / `--targets` accepts a CSV of `agents-md`, `opencode`, `codex`, `litellm`, `cursor`, `aider`, `windsurf`, `cline`, `continue`, `goose`.
 
 `--opencode-version <auto|v1|v2>` selects the OpenCode config dialect (default `auto`). Auto uses `opencode2` or OpenCode 2.x when present, OpenCode 1.x when that is the only install, and V2 plus a one-line V1 note when neither binary is on PATH.
 
@@ -85,6 +114,7 @@ Presets:
 - `llama-swap` → `http://127.0.0.1:8081/v1`
 - `ollama` → `http://127.0.0.1:11434/v1`
 - `vllm` → `http://127.0.0.1:8000/v1`
+- `litellm` → `http://127.0.0.1:4000/v1`
 - `openrouter` → `https://openrouter.ai/api/v1`
 - `venice` → `https://api.venice.ai/api/v1`
 - `custom` → `--endpoint <url>`
@@ -128,7 +158,7 @@ One-time npm setup:
 
 ## State
 
-Runtime state lives in `.rigswap/` (gitignored): `manifest.json` plus `backups/<id>/`.
+Runtime state lives in `.rigswap/` (gitignored): `manifest.json`, `state.json` (sync checksums), plus `backups/<id>/`.
 
 ## Spec
 

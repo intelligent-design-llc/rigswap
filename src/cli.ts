@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 import path from "node:path";
 import { Command } from "commander";
+import { runDemo } from "./demo.js";
 import { diffPlan } from "./engine/diff.js";
+import { detectDrift, formatDrift } from "./engine/drift.js";
+import { formatDoctor, runDoctor } from "./engine/doctor.js";
+import { initHarness } from "./engine/init.js";
 import { migratePlan } from "./engine/migrate.js";
 import { parseBackend, parseFrom, parseOpenCodeVersionFlag, parsePreset, parseScope } from "./engine/options.js";
 import { planMigration } from "./engine/plan.js";
 import { rollbackMigration } from "./engine/rollback.js";
 import { scanProject } from "./engine/scan.js";
+import { syncHarness } from "./engine/sync.js";
 import { verifyProject } from "./engine/verify.js";
 import { formatDiffs, formatFindings, formatPlan, formatScan, jsonDump } from "./report.js";
 import type { BackendId, OpenCodeVersionRequest, PresetId, Scope } from "./types.js";
 import { VERSION } from "./version.js";
+import { isInteractiveTty, runWizard } from "./wizard.js";
 
 interface SharedFlags {
   scope?: string;
@@ -31,7 +37,7 @@ export async function runCli(argv = process.argv): Promise<number> {
   const program = new Command();
   program
     .name("rigswap")
-    .description("Migrate commercial agent rigs into portable open-source harnesses.")
+    .description("Unify agent rigs into a portable harness with local model routing.")
     .version(VERSION)
     .showHelpAfterError()
     .addHelpText(
@@ -43,7 +49,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("scan")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
-    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot or CSV", "auto")
+    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
     .option("--json", "print JSON")
     .option("--strict", "exit 3 when warnings are present")
     .addHelpText(
@@ -74,11 +80,11 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("plan")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
-    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot or CSV", "auto")
-    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf")
+    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose")
     .option("--targets <csv>", "alias for --target")
-    .option("--backend <backend>", "llama-swap | ollama | vllm | openrouter | venice | custom", "llama-swap")
-    .option("--preset <preset>", "opencode-litellm | codex-local | portable-all | open-source | cursor | aider | windsurf", "portable-all")
+    .option("--backend <backend>", "llama-swap | ollama | vllm | litellm | openrouter | venice | custom", "llama-swap")
+    .option("--preset <preset>", "opencode-litellm | codex-local | portable-all | open-source | open-source-all | cursor | aider | windsurf | cline | continue | goose", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--json", "print JSON")
@@ -100,8 +106,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("diff")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
-    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot or CSV", "auto")
-    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf")
+    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose")
     .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "backend preset", "llama-swap")
     .option("--preset <preset>", "migration preset", "portable-all")
@@ -124,8 +130,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("migrate")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
-    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot or CSV", "auto")
-    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf")
+    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose")
     .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "backend preset", "llama-swap")
     .option("--preset <preset>", "migration preset", "portable-all")
@@ -213,10 +219,133 @@ export async function runCli(argv = process.argv): Promise<number> {
       }
     });
 
+  program
+    .command("init")
+    .argument("[path]", "project path", ".")
+    .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
+    .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--backend <backend>", "backend preset", "llama-swap")
+    .option("--preset <preset>", "migration preset", "portable-all")
+    .option("--target <csv>", "enabled target harnesses")
+    .option("--targets <csv>", "alias for --target")
+    .option("--endpoint <url>", "custom OpenAI-compatible base URL")
+    .option("--force", "overwrite an existing rigswap.yaml")
+    .option("--yes", "write without prompting")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags & { force?: boolean }) => {
+      if (!flags.yes && !flags.force) {
+        throw new UsageError("Refusing to write rigswap.yaml without --yes or --force.");
+      }
+      const result = await initHarness(targetPath, {
+        from: parseFrom(flags.from),
+        scope: parseScope(flags.scope),
+        backend: parseBackend(flags.backend),
+        preset: parsePreset(flags.preset),
+        force: Boolean(flags.force),
+        ...(flags.targets || flags.target ? { target: flags.targets ?? flags.target } : {}),
+        ...(flags.endpoint ? { endpoint: flags.endpoint } : {}),
+      });
+      if (flags.json) {
+        process.stdout.write(jsonDump(result));
+      } else {
+        process.stdout.write(`Wrote ${result.path} from sources: ${result.sources.join(", ") || "none"}.\n`);
+        process.stdout.write("Next: review rigswap.yaml, then run `rigswap sync --yes`.\n");
+      }
+    });
+
+  program
+    .command("sync")
+    .argument("[path]", "project path", ".")
+    .option("--dry-run", "preview writes without changing disk")
+    .option("--plan", "alias for --dry-run")
+    .option("--yes", "apply without prompting")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags & { plan?: boolean }) => {
+      const dryRun = Boolean(flags.dryRun || flags.plan);
+      if (!dryRun && !flags.yes) {
+        throw new UsageError("Refusing to sync without --yes, --dry-run, or --plan.");
+      }
+      const result = await syncHarness(targetPath, { dryRun });
+      if (flags.json) {
+        process.stdout.write(jsonDump(result));
+      } else if (result.dryRun) {
+        process.stdout.write(`Dry run: ${result.written.length} file(s) would change.\n`);
+        for (const file of result.written) {
+          process.stdout.write(`  ${file}\n`);
+        }
+      } else if (result.written.length === 0) {
+        process.stdout.write("Already up to date. No files written.\n");
+      } else {
+        process.stdout.write(`Backup: .rigswap/backups/${result.backupId}/ | State: ${result.statePath}\n`);
+        process.stdout.write(`Wrote ${result.written.length} file(s) from rigswap.yaml.\n`);
+      }
+    });
+
+  program
+    .command("drift")
+    .argument("[path]", "project path", ".")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags) => {
+      const result = await detectDrift(targetPath);
+      if (flags.json) {
+        process.stdout.write(jsonDump(result));
+      } else {
+        process.stdout.write(formatDrift(result));
+      }
+      process.exitCode = result.ok ? 0 : 1;
+    });
+
+  program
+    .command("doctor")
+    .argument("[path]", "project path", ".")
+    .option("--live", "probe the OpenAI-compatible /v1/models endpoint")
+    .option("--backend <backend>", "backend preset")
+    .option("--endpoint <url>", "override probe endpoint")
+    .option("--timeout <ms>", "live probe timeout in milliseconds", "2500")
+    .option("--apply", "write recommended role mappings into rigswap.yaml and LiteLLM config")
+    .option("--json", "print JSON")
+    .action(async (targetPath: string, flags: SharedFlags & { live?: boolean; timeout?: string; apply?: boolean }) => {
+      const timeoutMs = Number.parseInt(flags.timeout ?? "2500", 10);
+      const result = await runDoctor(targetPath, {
+        live: Boolean(flags.live),
+        apply: Boolean(flags.apply),
+        timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 2500,
+        ...(flags.backend ? { backend: flags.backend } : {}),
+        ...(flags.endpoint ? { endpoint: flags.endpoint } : {}),
+      });
+      if (flags.json) {
+        process.stdout.write(jsonDump(result));
+      } else {
+        process.stdout.write(formatDoctor(result));
+      }
+      if (flags.live && result.live && !result.live.ok) {
+        process.exitCode = 1;
+      }
+    });
+
+  program
+    .command("wizard")
+    .argument("[path]", "project path", ".")
+    .action(async (targetPath: string) => {
+      process.exitCode = await runWizard(targetPath);
+    });
+
+  program
+    .command("demo")
+    .option("--dir <path>", "copy the sandbox into this directory instead of a temp dir")
+    .action(async (flags: { dir?: string }) => {
+      const result = await runDemo(flags.dir ? { dir: flags.dir } : {});
+      process.stdout.write(result.log);
+      process.exitCode = result.ok ? 0 : 1;
+    });
+
   program.action(async () => {
-    const scan = await scanProject(".", "repo", undefined, parseFrom("auto"));
-    process.stdout.write(formatScan(scan));
-    process.stdout.write("Run `rigswap plan` to preview a migration, or `rigswap migrate --yes` to apply.\n");
+    if (isInteractiveTty()) {
+      process.exitCode = await runWizard(".");
+      return;
+    }
+    process.stdout.write(program.helpInformation());
+    process.stdout.write("Non-interactive shells print this help. Use `rigswap scan` to inventory a repo.\n");
   });
 
   try {

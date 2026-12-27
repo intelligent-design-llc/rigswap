@@ -1,7 +1,7 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.4  
+**Status:** v0.5  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
@@ -84,10 +84,15 @@ Backends: `llama-swap` (`:8081/v1`), Ollama (`:11434/v1`), vLLM (`:8000/v1`), Op
 | `rigswap migrate [path]` | Yes, additive + backup |
 | `rigswap verify [path]` | No |
 | `rigswap rollback [backup-id]` | Yes, restore and prune the used snapshot |
+| `rigswap init [path]` | Yes, writes `rigswap.yaml` |
+| `rigswap sync [path]` | Yes, regenerates targets from `rigswap.yaml` |
+| `rigswap drift [path]` | No |
+| `rigswap doctor [path]` | Only with `--apply` |
+| `rigswap wizard` / `rigswap demo` | Wizard yes after confirm; demo writes a sandbox copy |
 
-Flags: `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot` or CSV, `--target` / `--targets <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`.
+Flags: `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or CSV, `--target` / `--targets <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`.
 
-Presets: `portable-all` (default), `open-source`, `opencode-litellm`, `codex-local`, `cursor`, `aider`, `windsurf`.
+Presets: `portable-all` (default), `open-source`, `open-source-all`, `opencode-litellm`, `codex-local`, `cursor`, `aider`, `windsurf`, `cline`, `continue`, `goose`.
 
 Exit codes: `0` OK, `1` runtime/parse/verify error or `scan` `[error]`-level lint findings (such as plaintext secrets), `2` invalid CLI usage, `3` `--strict` warnings.
 
@@ -108,7 +113,9 @@ src/
 
 Stack: TypeScript, Node 22+, ESM, strict mode.
 
-v0.4 adds multi-source parsers (`--from`), an `open-source` preset, Codex/Cursor/Windsurf/Copilot ingestion into the neutral IR, and source-overwrite guards. Live `/v1/models` checks and `sync`/`doctor` are later work.
+v0.4 adds multi-source parsers (`--from`), an `open-source` preset, Codex/Cursor/Windsurf/Copilot ingestion into the neutral IR, and source-overwrite guards.
+
+v0.5 adds canonical `rigswap.yaml`, `init` / `sync` / `drift`, `doctor --live`, an interactive wizard, Cline / Continue / Goose adapters, and `rigswap demo`.
 
 ---
 

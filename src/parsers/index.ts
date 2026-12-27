@@ -2,9 +2,12 @@ import os from "node:os";
 import path from "node:path";
 import type { FromSelection, ProjectIR, Scope, SourceId } from "../types.js";
 import { parseClaudeProject } from "./claude.js";
+import { parseClineProject } from "./cline.js";
 import { parseCodexProject } from "./codex.js";
+import { parseContinueProject } from "./continue.js";
 import { parseCopilotProject } from "./copilot.js";
 import { parseCursorProject } from "./cursor.js";
+import { parseGooseProject } from "./goose.js";
 import { detectSources } from "./detect.js";
 import { collectSourcePaths, mergeProjectIrs } from "./merge.js";
 import { SOURCE_ORDER, type ParseOptions } from "./shared.js";
@@ -59,6 +62,12 @@ async function parseOne(
       return parseWindsurfProject(options);
     case "copilot":
       return parseCopilotProject(options);
+    case "cline":
+      return parseClineProject(options);
+    case "continue":
+      return parseContinueProject(options);
+    case "goose":
+      return parseGooseProject(options);
     default: {
       const exhaustive: never = source;
       return exhaustive;
@@ -71,5 +80,8 @@ export { parseCodexProject } from "./codex.js";
 export { parseCursorProject } from "./cursor.js";
 export { parseWindsurfProject } from "./windsurf.js";
 export { parseCopilotProject } from "./copilot.js";
+export { parseClineProject } from "./cline.js";
+export { parseContinueProject } from "./continue.js";
+export { parseGooseProject } from "./goose.js";
 export { detectSources } from "./detect.js";
 export type { ParseOptions };

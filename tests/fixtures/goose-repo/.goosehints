@@ -1,0 +1,2 @@
+Use cargo test before submitting changes.
+Keep secrets in environment variables.

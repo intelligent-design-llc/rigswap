@@ -36,7 +36,16 @@ export interface ParseOptions {
   homeDir?: string;
 }
 
-export const SOURCE_ORDER: SourceId[] = ["claude", "codex", "cursor", "windsurf", "copilot"];
+export const SOURCE_ORDER: SourceId[] = [
+  "claude",
+  "codex",
+  "cursor",
+  "windsurf",
+  "copilot",
+  "cline",
+  "continue",
+  "goose",
+];
 
 export function emptyIr(root: string, homeDir: string, scope: Scope): ProjectIR {
   return {

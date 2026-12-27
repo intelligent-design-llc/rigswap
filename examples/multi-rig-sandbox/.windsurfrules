@@ -1,0 +1,1 @@
+Prefer explicit error handling. Do not commit generated credentials.

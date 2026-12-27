@@ -54,7 +54,16 @@ describe("v0.4.0 source detection and --from", () => {
 
   it("parses --from CSV and all", () => {
     expect(parseFrom("codex,cursor").sources).toEqual(["codex", "cursor"]);
-    expect(parseFrom("all").sources).toEqual(["claude", "codex", "cursor", "windsurf", "copilot"]);
+    expect(parseFrom("all").sources).toEqual([
+      "claude",
+      "codex",
+      "cursor",
+      "windsurf",
+      "copilot",
+      "cline",
+      "continue",
+      "goose",
+    ]);
     expect(parseFrom(undefined).sources).toBe("auto");
   });
 

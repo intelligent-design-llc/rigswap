@@ -4,7 +4,15 @@ export type OpenCodeVersion = "v1" | "v2";
 
 export type OpenCodeVersionRequest = "auto" | OpenCodeVersion;
 
-export type SourceId = "claude" | "codex" | "cursor" | "windsurf" | "copilot";
+export type SourceId =
+  | "claude"
+  | "codex"
+  | "cursor"
+  | "windsurf"
+  | "copilot"
+  | "cline"
+  | "continue"
+  | "goose";
 
 export type FromMode = "auto" | "all" | SourceId;
 
@@ -20,12 +28,16 @@ export type TargetId =
   | "litellm"
   | "cursor"
   | "aider"
-  | "windsurf";
+  | "windsurf"
+  | "cline"
+  | "continue"
+  | "goose";
 
 export type BackendId =
   | "llama-swap"
   | "ollama"
   | "vllm"
+  | "litellm"
   | "openrouter"
   | "venice"
   | "custom";
@@ -35,9 +47,13 @@ export type PresetId =
   | "codex-local"
   | "portable-all"
   | "open-source"
+  | "open-source-all"
   | "cursor"
   | "aider"
-  | "windsurf";
+  | "windsurf"
+  | "cline"
+  | "continue"
+  | "goose";
 
 export type Fidelity = "exact" | "partial" | "manual";
 
@@ -197,6 +213,7 @@ export interface ProjectIR {
   sources?: SourceId[];
   protectedPaths?: string[];
   parseFindings?: LintFinding[];
+  modelAliases?: Partial<Record<"local-fast" | "local-coder" | "local-reasoning" | "frontier-fallback", string>>;
 }
 
 export interface ArtifactInventoryItem {

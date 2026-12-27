@@ -15,14 +15,33 @@ const PRESETS: Record<PresetId, TargetId[]> = {
   "codex-local": ["agents-md", "codex", "litellm"],
   "portable-all": ["agents-md", "opencode", "codex", "litellm"],
   "open-source": ["agents-md", "opencode", "litellm", "aider"],
+  "open-source-all": ["agents-md", "opencode", "litellm", "aider", "cline", "continue", "goose"],
   cursor: ["agents-md", "cursor"],
   aider: ["agents-md", "aider"],
   windsurf: ["agents-md", "windsurf"],
+  cline: ["agents-md", "cline"],
+  continue: ["agents-md", "continue"],
+  goose: ["agents-md", "goose"],
 };
 
-const TARGETS: TargetId[] = ["agents-md", "opencode", "codex", "litellm", "cursor", "aider", "windsurf"];
+const TARGETS: TargetId[] = [
+  "agents-md",
+  "opencode",
+  "codex",
+  "litellm",
+  "cursor",
+  "aider",
+  "windsurf",
+  "cline",
+  "continue",
+  "goose",
+];
 
-const SOURCES: SourceId[] = ["claude", "codex", "cursor", "windsurf", "copilot"];
+const SOURCES: SourceId[] = ["claude", "codex", "cursor", "windsurf", "copilot", "cline", "continue", "goose"];
+
+export const ALL_TARGETS = TARGETS;
+export const ALL_SOURCES = SOURCES;
+export const PRESET_TARGETS = PRESETS;
 
 export function parseScope(value: string | undefined): Scope {
   if (!value) return "repo";
@@ -39,14 +58,18 @@ export function parsePreset(value: string | undefined): PresetId {
     value === "codex-local" ||
     value === "portable-all" ||
     value === "open-source" ||
+    value === "open-source-all" ||
     value === "cursor" ||
     value === "aider" ||
-    value === "windsurf"
+    value === "windsurf" ||
+    value === "cline" ||
+    value === "continue" ||
+    value === "goose"
   ) {
     return value;
   }
   throw new Error(
-    `Invalid --preset ${value}. Use opencode-litellm, codex-local, portable-all, open-source, cursor, aider, or windsurf.`,
+    `Invalid --preset ${value}. Use opencode-litellm, codex-local, portable-all, open-source, open-source-all, cursor, aider, windsurf, cline, continue, or goose.`,
   );
 }
 
@@ -62,7 +85,9 @@ export function parseFrom(value: string | undefined): FromSelection {
     .map((part) => part.trim())
     .filter(Boolean);
   if (parsed.length === 0) {
-    throw new Error("Invalid --from. Use auto, all, claude, codex, cursor, windsurf, copilot, or a CSV of those sources.");
+    throw new Error(
+      "Invalid --from. Use auto, all, claude, codex, cursor, windsurf, copilot, cline, continue, goose, or a CSV of those sources.",
+    );
   }
   const sources: SourceId[] = [];
   for (const source of parsed) {
@@ -71,7 +96,7 @@ export function parseFrom(value: string | undefined): FromSelection {
     }
     if (!SOURCES.includes(source as SourceId)) {
       throw new Error(
-        `Invalid --from ${source}. Use auto, all, claude, codex, cursor, windsurf, copilot, or a CSV of those sources.`,
+        `Invalid --from ${source}. Use auto, all, claude, codex, cursor, windsurf, copilot, cline, continue, goose, or a CSV of those sources.`,
       );
     }
     if (!sources.includes(source as SourceId)) {
@@ -87,6 +112,7 @@ export function parseBackend(value: string | undefined): BackendId {
     value === "llama-swap" ||
     value === "ollama" ||
     value === "vllm" ||
+    value === "litellm" ||
     value === "openrouter" ||
     value === "venice" ||
     value === "custom"
@@ -94,7 +120,7 @@ export function parseBackend(value: string | undefined): BackendId {
     return value;
   }
   throw new Error(
-    `Invalid --backend ${value}. Use llama-swap, ollama, vllm, openrouter, venice, or custom.`,
+    `Invalid --backend ${value}. Use llama-swap, ollama, vllm, litellm, openrouter, venice, or custom.`,
   );
 }
 
@@ -113,7 +139,7 @@ export function resolveTargets(preset: PresetId, targetCsv?: string): TargetId[]
   for (const target of parsed) {
     if (!TARGETS.includes(target as TargetId)) {
       throw new Error(
-        `Invalid --target ${target}. Use agents-md, opencode, codex, litellm, cursor, aider, windsurf.`,
+        `Invalid --target ${target}. Use agents-md, opencode, codex, litellm, cursor, aider, windsurf, cline, continue, goose.`,
       );
     }
   }
