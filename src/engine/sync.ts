@@ -12,6 +12,7 @@ import { collectSourcePaths } from "../parsers/merge.js";
 import type { ScanResult } from "../types.js";
 import { STATE_DIR, VERSION } from "../version.js";
 import { lintProject, scoreCompatibility } from "../lint.js";
+import { isManagedOutput } from "../managed.js";
 import { migratePlan, type MigrateResult } from "./migrate.js";
 import { planMigration } from "./plan.js";
 import { parseFrom } from "./options.js";
@@ -74,10 +75,14 @@ export async function scanFromManifest(
     homeDir,
     from: parseFrom("auto"),
   });
-  const protectedPaths = new Set([
-    path.join(root, MANIFEST_FILENAME),
-    ...(live.ir.protectedPaths ?? collectSourcePaths(live.ir)),
-  ]);
+  const protectedPaths = new Set<string>([path.join(root, MANIFEST_FILENAME)]);
+  for (const filePath of live.ir.protectedPaths ?? collectSourcePaths(live.ir)) {
+    const resolved = path.resolve(filePath);
+    if (await isManagedOutput(root, resolved)) {
+      continue;
+    }
+    protectedPaths.add(resolved);
+  }
   ir.protectedPaths = [...protectedPaths];
   const findings = await lintProject(ir);
   return {

@@ -1,5 +1,6 @@
 import path from "node:path";
-import { isDirectory, listFilesRecursive, pathExists, readTextIfExists } from "../fsutil.js";
+import { isDirectory, listFilesRecursive, pathExists } from "../fsutil.js";
+import { isManagedOutput } from "../managed.js";
 import type { ProjectIR } from "../types.js";
 import { ingestJsonMcpFile } from "./mcp-ingest.js";
 import {
@@ -61,8 +62,24 @@ export async function parseClineProject(options: ParseOptions): Promise<ProjectI
   }
 
   ir.rules = ir.rules.filter((rule) => !isRigswapManaged(rule.body));
+  await dropManagedProtectedPaths(ir);
   ir.artifacts = buildGenericInventory(ir);
   return ir;
+}
+
+async function dropManagedProtectedPaths(ir: ProjectIR): Promise<void> {
+  const kept: string[] = [];
+  for (const filePath of ir.protectedPaths ?? []) {
+    if (await isDirectory(filePath)) {
+      kept.push(filePath);
+      continue;
+    }
+    if (await isManagedOutput(ir.root, filePath)) {
+      continue;
+    }
+    kept.push(filePath);
+  }
+  ir.protectedPaths = kept;
 }
 
 export async function hasClineSource(root: string): Promise<boolean> {
@@ -84,15 +101,13 @@ export async function hasClineSource(root: string): Promise<boolean> {
         return true;
       }
       for (const file of files) {
-        const text = await readTextIfExists(file);
-        if (text === undefined || !isRigswapManaged(text)) {
+        if (!(await isManagedOutput(root, file))) {
           return true;
         }
       }
       continue;
     }
-    const text = await readTextIfExists(candidate);
-    if (text === undefined || !isRigswapManaged(text)) {
+    if (!(await isManagedOutput(root, candidate))) {
       return true;
     }
   }

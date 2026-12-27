@@ -52,23 +52,45 @@ export async function probeModels(options: {
 
 export function recommendRoles(models: string[]): RoleRecommendations {
   const ranked = [...models];
-  const fast =
-    pick(ranked, [/mini/i, /small/i, /fast/i, /haiku/i, /:7b/i, /:8b/i, /7b/i, /8b/i]) ??
-    ranked[0] ??
-    "local-fast";
+  const fast = pickFast(ranked) ?? ranked.find((model) => !isReasoningModel(model)) ?? ranked[0] ?? "local-fast";
   const coder =
-    pick(ranked, [/coder/i, /code/i, /:32b/i, /:30b/i, /32b/i, /30b/i]) ??
+    pick(
+      ranked.filter((model) => model !== fast),
+      [/coder/i, /code/i, /32b/i, /30b/i, /27b/i],
+    ) ??
     ranked.find((model) => model !== fast) ??
     fast;
   const reasoning =
-    pick(ranked, [/reason/i, /r1/i, /opus/i, /70b/i, /72b/i, /thinking/i]) ??
-    ranked.find((model) => model !== fast) ??
+    pick(ranked, [/reason/i, /(?:^|[^a-z])r1(?:[^a-z]|$)/i, /opus/i, /70b/i, /72b/i, /thinking/i]) ??
+    ranked.find((model) => model !== fast && model !== coder) ??
     coder;
   return {
     "local-fast": fast,
     "local-coder": coder,
     "local-reasoning": reasoning,
   };
+}
+
+function pickFast(models: string[]): string | undefined {
+  const preferred = models.filter((model) => !isReasoningModel(model));
+  const pool = preferred.length > 0 ? preferred : models;
+  const named = pick(pool, [/mini/i, /small/i, /fast/i, /haiku/i, /flash/i, /3b/i, /7b/i, /8b/i]);
+  if (named) {
+    return named;
+  }
+  return [...pool].sort((left, right) => modelSizeScore(left) - modelSizeScore(right))[0];
+}
+
+function isReasoningModel(model: string): boolean {
+  return /reason|thinking|opus|(?:^|[^a-z0-9])r1(?:[^a-z0-9]|$)/i.test(model);
+}
+
+function modelSizeScore(model: string): number {
+  const match = model.toLowerCase().match(/(\d+(?:\.\d+)?)\s*b/);
+  if (!match?.[1]) {
+    return 50;
+  }
+  return Number.parseFloat(match[1]);
 }
 
 function modelsUrl(endpoint: string): string {

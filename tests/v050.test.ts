@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -137,6 +137,66 @@ describe("v0.5.0 init sync drift rollback", () => {
     expect(dirty.code).toBe(1);
     expect(dirty.stdout).toContain("modified");
   });
+
+  it("keeps Cline/Roo files tracked after a second sync", async () => {
+    const root = await copyFixture("claude-repo");
+    dirs.push(root);
+    await initHarness(root, {
+      preset: "open-source-all",
+      backend: "llama-swap",
+      homeDir: path.join(root, "missing-home"),
+    });
+    await syncHarness(root, { homeDir: path.join(root, "missing-home") });
+    const llamaSwap = await readFile(path.join(root, "llama-swap.yaml"), "utf8");
+    expect(llamaSwap).toContain("local-reasoning");
+    expect(llamaSwap).toContain("local-coder");
+    expect(llamaSwap).toContain("local-fast");
+    expect(llamaSwap).toContain("- opus");
+    const reasoningIndex = llamaSwap.indexOf("- local-reasoning");
+    const opusIndex = llamaSwap.indexOf("- opus");
+    expect(reasoningIndex).toBeGreaterThan(-1);
+    expect(opusIndex).toBeGreaterThan(reasoningIndex);
+    await writeFile(path.join(root, "AGENTS.md"), "edited once\n");
+    await syncHarness(root, { homeDir: path.join(root, "missing-home") });
+
+    const tracked = [
+      ".clinerules/00-project.md",
+      ".clinerules/testing.md",
+      ".roo/rules/00-project.md",
+      ".roo/rules/testing.md",
+      ".roo/mcp.json",
+    ];
+    const state = JSON.parse(await readFile(path.join(root, ".rigswap", "state.json"), "utf8")) as {
+      files: Record<string, string>;
+    };
+    for (const relative of tracked) {
+      expect(state.files[relative]).toMatch(/^[a-f0-9]{64}$/);
+      await writeFile(path.join(root, relative), "tampered\n");
+    }
+    const drifted = await detectDrift(root);
+    expect(drifted.ok).toBe(false);
+    for (const relative of tracked) {
+      expect(drifted.files.find((file) => file.path === relative)?.status).toBe("modified");
+    }
+    const cli = await capture(["drift", root]);
+    expect(cli.code).toBe(1);
+  });
+
+  it("allocates unique backup ids for same-second syncs", async () => {
+    const root = await copyFixture("claude-repo");
+    dirs.push(root);
+    await initHarness(root, { preset: "open-source", homeDir: path.join(root, "missing-home") });
+    const first = await syncHarness(root, { homeDir: path.join(root, "missing-home") });
+    await writeFile(path.join(root, "AGENTS.md"), "second snapshot\n");
+    const second = await syncHarness(root, { homeDir: path.join(root, "missing-home") });
+    expect(first.backupId).toBeTruthy();
+    expect(second.backupId).toBeTruthy();
+    expect(second.backupId).not.toBe(first.backupId);
+    expect(first.backupId).toMatch(/^\d{8}-\d{9}(?:-\d+)?$/);
+    expect(second.backupId).toMatch(/^\d{8}-\d{9}(?:-\d+)?$/);
+    const backups = await readdir(path.join(root, ".rigswap", "backups"));
+    expect(backups.sort()).toEqual([first.backupId, second.backupId].sort());
+  });
 });
 
 describe("v0.5.0 doctor live probe", () => {
@@ -154,6 +214,17 @@ describe("v0.5.0 doctor live probe", () => {
       const roles = recommendRoles(probed.models);
       expect(roles["local-fast"]).toContain("7b");
       expect(roles["local-reasoning"]).toContain("r1");
+      expect(
+        recommendRoles([
+          "deepseek-r1-distill-qwen-32b",
+          "qwen2.5-coder-32b-instruct",
+          "llama-3.2-3b-instruct",
+        ]),
+      ).toEqual({
+        "local-reasoning": "deepseek-r1-distill-qwen-32b",
+        "local-coder": "qwen2.5-coder-32b-instruct",
+        "local-fast": "llama-3.2-3b-instruct",
+      });
 
       const doctor = await runDoctor(root, {
         live: true,

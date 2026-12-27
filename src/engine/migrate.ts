@@ -37,7 +37,7 @@ export async function migratePlan(
     return { written: [], unchanged: diffs.map((diff) => diff.path), dryRun: false };
   }
 
-  const backupId = timestampId();
+  const backupId = await allocateBackupId(plan.root);
   const backupRoot = path.join(plan.root, STATE_DIR, "backups", backupId);
   await ensureDir(backupRoot);
 
@@ -152,8 +152,19 @@ async function ensureLocalIgnore(plan: MigrationPlan): Promise<void> {
 
 function timestampId(): string {
   const now = new Date();
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
+  const pad = (value: number, width = 2) => String(value).padStart(width, "0");
+  return `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}${pad(now.getUTCMilliseconds(), 3)}`;
+}
+
+async function allocateBackupId(root: string): Promise<string> {
+  const base = timestampId();
+  let candidate = base;
+  let suffix = 1;
+  while (await pathExists(path.join(root, STATE_DIR, "backups", candidate))) {
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  return candidate;
 }
 
 export async function copyBackupFile(from: string, to: string): Promise<void> {

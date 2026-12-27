@@ -8,6 +8,8 @@ Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/M
 
 ## Quickstart
 
+![rigswap v0.5.0 demo](docs/rigswap-demo.gif)
+
 ```bash
 npx rigswap demo
 ```
