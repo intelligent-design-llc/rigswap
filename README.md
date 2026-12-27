@@ -1,10 +1,10 @@
 # rigswap
 
-Migrate a Claude Code setup into portable, vendor-neutral harnesses.
+Migrate commercial agent rigs into portable, vendor-neutral open-source harnesses.
 
-`rigswap` reads `CLAUDE.md`, `.claude/`, and `.mcp.json`, builds a portable intermediate representation, and writes configs for `AGENTS.md`, OpenCode, Codex / T3 Code, Cursor, Aider, Windsurf, and LiteLLM-backed model routing (`llama-swap`, Ollama, vLLM, OpenRouter, Venice).
+`rigswap` reads Claude Code, OpenAI Codex CLI, Cursor, Windsurf, and GitHub Copilot setups, builds a portable intermediate representation, and writes configs for `AGENTS.md`, OpenCode, Aider, LiteLLM-backed local/open model routing (`llama-swap`, Ollama, vLLM, OpenRouter, Venice), plus optional Codex, Cursor, and Windsurf adapters.
 
-Not affiliated with or endorsed by Anthropic.
+Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, or GitHub/Microsoft.
 
 ## Quickstart
 
@@ -12,11 +12,11 @@ Not affiliated with or endorsed by Anthropic.
 npx rigswap
 ```
 
-That scans the current repo. Preview and apply with:
+That scans the current repo and auto-detects every supported source. Preview and apply with:
 
 ```bash
-npx rigswap plan
-npx rigswap migrate --yes
+npx rigswap plan --preset open-source
+npx rigswap migrate --preset open-source --yes
 npx rigswap verify
 ```
 
@@ -30,35 +30,46 @@ npx rigswap rollback --yes
 
 | Command | What it does |
 |---|---|
-| `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
-| `rigswap plan [path]` | Deterministic file plan and unified diff. `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--json` |
-| `rigswap diff [path]` | Unified diff of planned changes. `--opencode-version` |
-| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--opencode-version` |
+| `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot` or a CSV. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
+| `rigswap plan [path]` | Deterministic file plan and unified diff. `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--json` |
+| `rigswap diff [path]` | Unified diff of planned changes. `--from`, `--opencode-version` |
+| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--opencode-version` |
 | `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks that emitted files contain no plaintext secrets, validates Cursor / Aider / Windsurf MCP configs, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH |
 | `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. `--yes` / `-y`, `--path` |
 
-`migrate` is non-destructive toward Claude sources: `CLAUDE.md`, `.claude/`, and `.mcp.json` stay in place. Re-running `migrate` is idempotent.
+`migrate` is non-destructive toward source rigs: original Claude, Codex, Cursor, Windsurf, and Copilot files stay in place. When a source is also a target (for example `--from codex` with `portable-all`), `plan` skips writing back over the active source files. Re-running `migrate` is idempotent.
+
+## Sources
+
+`--from auto` (default) detects every supported source in the project, and user-scope files when `--scope all` is used. Detected sources are listed in `scan` output and merged into one IR. Duplicate or conflicting artifacts become lint warnings.
+
+| Source | Parsed artifacts |
+|---|---|
+| Claude Code | `CLAUDE.md`, `.claude/`, `.mcp.json`, `~/.claude.json` |
+| Codex CLI | `.codex/config.toml`, `AGENTS.md` / `AGENTS.override.md`, `.codex/skills/`, `.agents/skills/` |
+| Cursor | `.cursor/rules/*.mdc`, `.cursorrules`, `.cursor/mcp.json`, `.cursor/commands/`, `.cursor/skills/` |
+| Windsurf | `.windsurf/rules/*.md`, `.windsurfrules`, `.windsurf/workflows/`, `.windsurf/mcp_config.json` |
+| GitHub Copilot | `.github/copilot-instructions.md`, `.github/instructions/*.instructions.md`, `.github/prompts/*.prompt.md`, `.vscode/mcp.json` |
+
+A Claude-only repo keeps the v0.3 Claude parser path, so existing Claude migrations stay unchanged.
 
 ## Artifact mapping
 
-| Claude Code source | Portable / target output | Fidelity |
+| Source artifact | Portable / target output | Fidelity |
 |---|---|---|
-| `CLAUDE.md` | `AGENTS.md`; Cursor `.cursor/rules/project.mdc`; Aider `CONVENTIONS.md`; Windsurf `.windsurf/rules/project.md` | Exact |
-| `CLAUDE.local.md` | `AGENTS.local.md` (gitignored) and listed in `opencode.json` `instructions` | Partial |
-| `.claude/rules/*.md` | Root or nested `AGENTS.md`; Cursor `.mdc` rules; Windsurf `.windsurf/rules/*.md` | Partial |
-| `.claude/commands/*.md` | `.opencode/commands/*.md`; Cursor `.cursor/commands/*.md`; Windsurf `.windsurf/workflows/*.md` | Exact on OpenCode, partial elsewhere |
-| `.claude/skills/*/SKILL.md` | `.opencode/skills/*/SKILL.md` | Exact core, partial for Claude-only fields |
-| `.claude/agents/*.md` | `.opencode/agents/*.md` | Partial |
-| `.mcp.json` / project `~/.claude.json` | OpenCode, Codex, Cursor `.cursor/mcp.json`, Windsurf `.windsurf/mcp_config.json` | Exact with env rewrite |
-| `.claude/settings.json` permissions | OpenCode V2 `permissions` or V1 `permission` | Partial, safer defaults |
-| `.claude/settings.json` hooks | `.opencode/plugins/claude-hooks-compat.ts` | Command and HTTP PreToolUse/PostToolUse execute; prompt hooks and some lifecycle events `[PARTIAL]` |
-| `opus` / `sonnet` / `haiku` | LiteLLM aliases `local-reasoning` / `local-coder` / `local-fast` | Exact via proxy |
+| Claude `CLAUDE.md`, Codex/Copilot instructions, Cursor/Windsurf always-on rules | `AGENTS.md`; Aider `CONVENTIONS.md` | Exact / partial |
+| Path-scoped rules (`paths`, `globs`, Copilot `applyTo`) | Root or nested `AGENTS.md` | Partial |
+| Commands, Cursor commands, Windsurf workflows, Copilot prompts | `.opencode/commands/*.md` | Exact on OpenCode, partial elsewhere |
+| Skills (`SKILL.md` + scripts/references) | `.opencode/skills/*/SKILL.md` | Exact core |
+| MCP configs from any source | OpenCode MCP; LiteLLM does not store MCP secrets | Exact with env rewrite |
+| Claude / Codex / GPT model IDs | LiteLLM aliases `local-reasoning` / `local-coder` / `local-fast` | Exact via proxy |
 
 ## Targets and backends
 
 Presets:
 
 - `portable-all` (default): `AGENTS.md` + OpenCode + Codex + LiteLLM
+- `open-source`: `AGENTS.md` + OpenCode + LiteLLM + Aider
 - `opencode-litellm`: `AGENTS.md` + OpenCode + LiteLLM
 - `codex-local`: `AGENTS.md` + Codex + LiteLLM
 - `cursor`: `AGENTS.md` + Cursor rules, commands, and MCP
@@ -82,7 +93,7 @@ Generated configs reference environment variables only (`{env:VAR}`, `${env:VAR}
 
 ## MCP transports
 
-`stdio`, `http`, `sse`, and `streamable-http` servers are parsed from `.mcp.json` and project-scoped `~/.claude.json`. Project workspace entries override `.mcp.json`, which overrides global `~/.claude.json` servers. Custom headers, `${VAR}` URL/header placeholders, `cwd`, and OAuth client fields are rewritten to env placeholders. `scan` / `plan` lint plaintext secrets in headers, URLs, and args, and `verify` parses every emitted MCP config.
+`stdio`, `http`, `sse`, and `streamable-http` servers are parsed from every supported source MCP file. Codex `http_headers`, `env_http_headers`, and `bearer_token_env_var` are normalized into IR headers. VS Code `${input:...}` placeholders are flagged for manual replacement. `scan` / `plan` lint plaintext secrets in headers, URLs, and args, and `verify` parses every emitted MCP config.
 
 ## Claude hooks
 
@@ -93,11 +104,13 @@ The OpenCode compatibility plugin keeps V1 default-export-only and V2 `setup()` 
 `scan` reports:
 
 - invalid YAML frontmatter in skills, agents, commands, and rules
+- malformed JSON or TOML in source MCP / Codex configs
 - `globs:` vs `paths:` rule mismatches
 - instruction files larger than 128 KB
 - Windsurf rules larger than 12,000 characters
 - Claude hooks that need a JS/TS plugin, including `[PARTIAL]` prompt hooks
 - Claude `@path` imports that should be reviewed or inlined
+- source conflicts or duplicate MCP servers when multiple rigs are present
 - plaintext secrets and tokens in instructions, MCP headers, URLs, and args
 
 ## Publishing

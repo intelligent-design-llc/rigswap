@@ -1,7 +1,7 @@
 import path from "node:path";
 import { stringify as stringifyToml } from "smol-toml";
 import { envVarNameFromRef, looksLikeSecretValue, placeholderEnvName } from "../secrets.js";
-import { logicalTierFor, type BackendPreset } from "../mappers.js";
+import { logicalTierFromModel, type BackendPreset } from "../mappers.js";
 import { isRemoteTransport, mapMcpArgs, mapMcpUrl, oauthRecord } from "../mcp.js";
 import type { PlanItem, PlannedFile, ProjectIR } from "../types.js";
 
@@ -13,7 +13,7 @@ export interface CodexEmission {
 export function emitCodex(ir: ProjectIR, backend: BackendPreset): CodexEmission {
   const files: PlannedFile[] = [];
   const items: PlanItem[] = [];
-  const defaultTier = logicalTierFor(ir.model?.tier ?? "sonnet");
+  const defaultTier = logicalTierFromModel(ir.model);
 
   const tomlDoc: Record<string, unknown> = {
     model: defaultTier,

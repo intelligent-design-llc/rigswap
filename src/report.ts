@@ -7,7 +7,8 @@ export function formatScan(scan: ScanResult): string {
   const lines = [
     `rigswap v${VERSION} — scanning ${scan.root} (scope: ${scan.scope})`,
     "",
-    `Found ${scan.ir.artifacts.length} Claude Code artifact(s), ${scan.findings.length} lint finding(s).`,
+    `Detected sources: ${scan.sources.join(", ") || "none"}`,
+    `Found ${scan.ir.artifacts.length} artifact(s), ${scan.findings.length} lint finding(s).`,
     `Compatibility score: ${scan.score}/100`,
     "",
   ];
@@ -27,12 +28,19 @@ export function formatPlan(plan: MigrationPlan): string {
   const lines = [
     `rigswap v${VERSION} — plan for ${plan.root}`,
     `preset: ${plan.preset}  backend: ${plan.backend}  targets: ${plan.targets.join(", ")}`,
+    `sources: ${(plan.sources ?? []).join(", ") || "claude"}`,
     `opencode: ${plan.opencodeVersion}`,
     `Compatibility score: ${plan.score}/100`,
     "",
   ];
   if (plan.opencodeVersionNote) {
     lines.push(plan.opencodeVersionNote, "");
+  }
+  if (plan.skippedSourceFiles && plan.skippedSourceFiles.length > 0) {
+    lines.push(
+      `Skipped source files (left untouched): ${plan.skippedSourceFiles.join(", ")}`,
+      "",
+    );
   }
   for (const item of plan.items) {
     lines.push(`  [${item.fidelity.toUpperCase()}] ${item.source} -> ${item.destination}`);

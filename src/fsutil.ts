@@ -105,6 +105,10 @@ export async function listDirs(dirPath: string): Promise<string[]> {
 }
 
 export async function listMarkdownFiles(dirPath: string): Promise<string[]> {
+  return listFilesBySuffix(dirPath, [".md"]);
+}
+
+export async function listFilesBySuffix(dirPath: string, suffixes: string[]): Promise<string[]> {
   if (!(await pathExists(dirPath))) {
     return [];
   }
@@ -113,8 +117,8 @@ export async function listMarkdownFiles(dirPath: string): Promise<string[]> {
   for (const entry of entries) {
     const full = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
-      files.push(...(await listMarkdownFiles(full)));
-    } else if (entry.isFile() && entry.name.endsWith(".md")) {
+      files.push(...(await listFilesBySuffix(full, suffixes)));
+    } else if (entry.isFile() && suffixes.some((suffix) => entry.name.endsWith(suffix))) {
       files.push(full);
     }
   }

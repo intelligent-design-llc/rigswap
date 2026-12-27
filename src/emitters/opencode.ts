@@ -2,7 +2,8 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { stringifyFrontmatter } from "../frontmatter.js";
 import {
-  logicalTierFor,
+  detectLogicalTier,
+  logicalTierFromModel,
   mapAgentToolsToPermissions,
   mapPermissions,
   permissionsToV1,
@@ -119,7 +120,7 @@ export async function emitOpenCode(
       source: rel(ir.root, agent.source.path),
       destination: dest.path,
       fidelity: "partial",
-      notes: agent.model ? `${agent.model} -> ${logicalTierFor(detect(agent.model))}` : "Claude agent mapped to OpenCode subagent.",
+      notes: agent.model ? `${agent.model} -> ${detectLogicalTier(agent.model) ?? "local-coder"}` : "Claude agent mapped to OpenCode subagent.",
     });
   }
 
@@ -155,7 +156,7 @@ function buildOpenCodeConfig(
   version: OpenCodeVersion,
 ): Record<string, unknown> {
   const servers = buildMcpServers(ir);
-  const defaultTier = logicalTierFor(ir.model?.tier ?? "sonnet");
+  const defaultTier = logicalTierFromModel(ir.model);
   const permissions = mapPermissions(ir.permissions).map((rule) =>
     version === "v1"
       ? { ...rule, action: rule.action === "shell" ? "bash" : rule.action === "subagent" ? "task" : rule.action }
@@ -364,11 +365,3 @@ function rel(root: string, filePath: string): string {
   return path.relative(root, filePath) || filePath;
 }
 
-function detect(model: string | undefined) {
-  if (!model) return undefined;
-  const value = model.toLowerCase();
-  if (value.includes("opus") || value === "opus") return "opus" as const;
-  if (value.includes("haiku") || value === "haiku") return "haiku" as const;
-  if (value.includes("sonnet") || value === "sonnet") return "sonnet" as const;
-  return undefined;
-}

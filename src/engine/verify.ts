@@ -4,10 +4,11 @@ import { promisify } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { parseFrontmatter } from "../frontmatter.js";
-import { listFilesRecursive, pathExists, readTextIfExists } from "../fsutil.js";
+import { listFilesRecursive, pathExists, readJsonIfExists, readTextIfExists } from "../fsutil.js";
+import { STATE_DIR } from "../version.js";
 import { detectOpenCodeVersion } from "../opencode-version.js";
 import { findSecretsInText, looksLikeSecretValue } from "../secrets.js";
-import type { LintFinding, OpenCodeVersion, OpenCodeVersionRequest } from "../types.js";
+import type { LintFinding, OpenCodeVersion, OpenCodeVersionRequest, RunManifest } from "../types.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -34,8 +35,12 @@ export async function verifyProject(
 ): Promise<VerifyResult> {
   const findings: LintFinding[] = [];
   const resolved = path.resolve(root);
+  const managed = await readManagedFiles(resolved);
 
   for (const relative of GENERATED_CANDIDATES) {
+    if (managed && !managed.has(relative)) {
+      continue;
+    }
     const filePath = path.join(resolved, relative);
     if (!(await pathExists(filePath))) {
       continue;
@@ -53,7 +58,10 @@ export async function verifyProject(
   ];
   for (const dir of generatedDirs) {
     for (const file of await listFilesRecursive(dir)) {
-      const relative = path.relative(resolved, file);
+      const relative = path.relative(resolved, file).split(path.sep).join("/");
+      if (managed && !managed.has(relative)) {
+        continue;
+      }
       const text = (await readTextIfExists(file)) ?? "";
       if (file.endsWith(".md") || file.endsWith(".mdc")) {
         const parsed = parseFrontmatter(text);
@@ -143,6 +151,22 @@ async function verifyWithOpenCode(
         message: `OpenCode rejected opencode.json: ${message}`,
       },
     ];
+  }
+}
+
+async function readManagedFiles(root: string): Promise<Set<string> | undefined> {
+  const manifestPath = path.join(root, STATE_DIR, "manifest.json");
+  if (!(await pathExists(manifestPath))) {
+    return undefined;
+  }
+  try {
+    const parsed = (await readJsonIfExists(manifestPath)) as RunManifest | undefined;
+    if (!parsed?.files) {
+      return undefined;
+    }
+    return new Set(Object.keys(parsed.files));
+  } catch {
+    return undefined;
   }
 }
 

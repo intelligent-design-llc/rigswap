@@ -1,16 +1,28 @@
-import type { BackendId, CliOptions, OpenCodeVersionRequest, PresetId, Scope, TargetId } from "../types.js";
+import type {
+  BackendId,
+  CliOptions,
+  FromSelection,
+  OpenCodeVersionRequest,
+  PresetId,
+  Scope,
+  SourceId,
+  TargetId,
+} from "../types.js";
 import { parseOpenCodeVersion } from "../opencode-version.js";
 
 const PRESETS: Record<PresetId, TargetId[]> = {
   "opencode-litellm": ["agents-md", "opencode", "litellm"],
   "codex-local": ["agents-md", "codex", "litellm"],
   "portable-all": ["agents-md", "opencode", "codex", "litellm"],
+  "open-source": ["agents-md", "opencode", "litellm", "aider"],
   cursor: ["agents-md", "cursor"],
   aider: ["agents-md", "aider"],
   windsurf: ["agents-md", "windsurf"],
 };
 
 const TARGETS: TargetId[] = ["agents-md", "opencode", "codex", "litellm", "cursor", "aider", "windsurf"];
+
+const SOURCES: SourceId[] = ["claude", "codex", "cursor", "windsurf", "copilot"];
 
 export function parseScope(value: string | undefined): Scope {
   if (!value) return "repo";
@@ -26,6 +38,7 @@ export function parsePreset(value: string | undefined): PresetId {
     value === "opencode-litellm" ||
     value === "codex-local" ||
     value === "portable-all" ||
+    value === "open-source" ||
     value === "cursor" ||
     value === "aider" ||
     value === "windsurf"
@@ -33,8 +46,39 @@ export function parsePreset(value: string | undefined): PresetId {
     return value;
   }
   throw new Error(
-    `Invalid --preset ${value}. Use opencode-litellm, codex-local, portable-all, cursor, aider, or windsurf.`,
+    `Invalid --preset ${value}. Use opencode-litellm, codex-local, portable-all, open-source, cursor, aider, or windsurf.`,
   );
+}
+
+export function parseFrom(value: string | undefined): FromSelection {
+  if (!value || value === "auto") {
+    return { requested: "auto", sources: "auto" };
+  }
+  if (value === "all") {
+    return { requested: "all", sources: [...SOURCES] };
+  }
+  const parsed = value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parsed.length === 0) {
+    throw new Error("Invalid --from. Use auto, all, claude, codex, cursor, windsurf, copilot, or a CSV of those sources.");
+  }
+  const sources: SourceId[] = [];
+  for (const source of parsed) {
+    if (source === "auto" || source === "all") {
+      throw new Error("Invalid --from. `auto` and `all` cannot be combined with other sources.");
+    }
+    if (!SOURCES.includes(source as SourceId)) {
+      throw new Error(
+        `Invalid --from ${source}. Use auto, all, claude, codex, cursor, windsurf, copilot, or a CSV of those sources.`,
+      );
+    }
+    if (!sources.includes(source as SourceId)) {
+      sources.push(source as SourceId);
+    }
+  }
+  return { requested: value, sources };
 }
 
 export function parseBackend(value: string | undefined): BackendId {
@@ -85,5 +129,6 @@ export function defaultOptions(): CliOptions {
     dryRun: false,
     yes: false,
     strict: false,
+    from: "auto",
   };
 }
