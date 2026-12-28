@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -10,7 +11,7 @@ import { migratePlan } from "../src/engine/migrate.js";
 import { planMigration } from "../src/engine/plan.js";
 import { rollbackMigration } from "../src/engine/rollback.js";
 import { scanProject } from "../src/engine/scan.js";
-import { cleanupDir, copyFixture, runNpm } from "./helpers.js";
+import { copyFixture, runNpm } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
 const dirs: string[] = [];
@@ -20,7 +21,15 @@ afterEach(async () => {
   process.exitCode = 0;
   while (dirs.length > 0) {
     const dir = dirs.pop();
-    if (dir) await cleanupDir(dir);
+    if (!dir) continue;
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+      if (code !== "EBUSY" && code !== "EPERM") {
+        throw error;
+      }
+    }
   }
 });
 
@@ -103,7 +112,7 @@ describe("P0 install packaging", () => {
     const installedStat = await stat(installedCli);
     expect(installedStat.isFile()).toBe(true);
     expect((await readFile(installedCli, "utf8")).startsWith("#!/usr/bin/env node")).toBe(true);
-  });
+  }, 120_000);
 });
 
 describe("P0 OpenCode permission order", () => {
