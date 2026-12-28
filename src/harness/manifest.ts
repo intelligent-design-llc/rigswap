@@ -16,15 +16,23 @@ import type {
   SourceId,
   TargetId,
 } from "../types.js";
+import { assertSafePathSegment, toSafePathSegment } from "../pathsafety.js";
 import { SCHEMA_COMMENT } from "../schema.js";
 import { VERSION } from "../version.js";
 
 export const MANIFEST_FILENAME = "rigswap.yaml";
 
+export interface HarnessExtendsPin {
+  source: string;
+  sha256?: string;
+}
+
+export type HarnessExtendsRef = string | HarnessExtendsPin;
+
 export interface HarnessManifest {
   version: 1;
   generator: string;
-  extends?: string | string[];
+  extends?: HarnessExtendsRef | HarnessExtendsRef[];
   sources: SourceId[];
   instructions: string;
   rules: HarnessRule[];
@@ -391,23 +399,27 @@ function mcpFromHarness(
 }
 
 function ruleFromDoc(rule: RuleDoc): HarnessRule {
-  return { name: rule.name, paths: rule.paths, body: rule.body };
+  return { name: toSafePathSegment(rule.name, "rule"), paths: rule.paths, body: rule.body };
 }
 
 function skillFromDoc(skill: SkillDoc): HarnessSkill {
-  const result: HarnessSkill = { name: skill.name, dirName: skill.dirName, body: skill.body };
+  const result: HarnessSkill = {
+    name: toSafePathSegment(skill.name, "skill"),
+    dirName: toSafePathSegment(skill.dirName, "skill"),
+    body: skill.body,
+  };
   if (skill.description) result.description = skill.description;
   return result;
 }
 
 function commandFromDoc(command: CommandDoc): HarnessCommand {
-  const result: HarnessCommand = { name: command.name, body: command.body };
+  const result: HarnessCommand = { name: toSafePathSegment(command.name, "command"), body: command.body };
   if (command.description) result.description = command.description;
   return result;
 }
 
 function agentFromDoc(agent: AgentDoc): HarnessSubagent {
-  const result: HarnessSubagent = { name: agent.name, body: agent.body };
+  const result: HarnessSubagent = { name: toSafePathSegment(agent.name, "agent"), body: agent.body };
   if (agent.description) result.description = agent.description;
   if (agent.tools) result.tools = agent.tools;
   if (agent.model) result.model = agent.model;
@@ -444,7 +456,7 @@ function hookFromGroup(hook: HookGroup): HarnessHook {
 function parseRule(value: unknown): HarnessRule {
   const raw = asRecord(value);
   return {
-    name: asString(raw.name) ?? "rule",
+    name: assertSafePathSegment(asString(raw.name) ?? "rule", "rule name"),
     paths: asStringArray(raw.paths),
     body: asString(raw.body) ?? "",
   };
@@ -453,8 +465,8 @@ function parseRule(value: unknown): HarnessRule {
 function parseSkill(value: unknown): HarnessSkill {
   const raw = asRecord(value);
   const skill: HarnessSkill = {
-    name: asString(raw.name) ?? "skill",
-    dirName: asString(raw.dirName) ?? asString(raw.name) ?? "skill",
+    name: assertSafePathSegment(asString(raw.name) ?? "skill", "skill name"),
+    dirName: assertSafePathSegment(asString(raw.dirName) ?? asString(raw.name) ?? "skill", "skill dirName"),
     body: asString(raw.body) ?? "",
   };
   const description = asString(raw.description);
@@ -465,7 +477,7 @@ function parseSkill(value: unknown): HarnessSkill {
 function parseCommand(value: unknown): HarnessCommand {
   const raw = asRecord(value);
   const command: HarnessCommand = {
-    name: asString(raw.name) ?? "command",
+    name: assertSafePathSegment(asString(raw.name) ?? "command", "command name"),
     body: asString(raw.body) ?? "",
   };
   const description = asString(raw.description);
@@ -476,7 +488,7 @@ function parseCommand(value: unknown): HarnessCommand {
 function parseSubagent(value: unknown): HarnessSubagent {
   const raw = asRecord(value);
   const agent: HarnessSubagent = {
-    name: asString(raw.name) ?? "agent",
+    name: assertSafePathSegment(asString(raw.name) ?? "agent", "subagent name"),
     body: asString(raw.body) ?? "",
   };
   const description = asString(raw.description);
@@ -519,6 +531,7 @@ function parseHook(value: unknown): HarnessHook {
 function parseServers(raw: Record<string, unknown>): Record<string, HarnessMcpServer> {
   const servers: Record<string, HarnessMcpServer> = {};
   for (const [id, value] of Object.entries(raw)) {
+    assertSafePathSegment(id, "MCP server id");
     const item = asRecord(value);
     const server: HarnessMcpServer = { transport: asString(item.transport) ?? "stdio" };
     const command = asString(item.command);
@@ -536,15 +549,32 @@ function parseServers(raw: Record<string, unknown>): Record<string, HarnessMcpSe
   return servers;
 }
 
-function parseExtends(value: unknown): string | string[] | undefined {
-  if (typeof value === "string" && value.trim()) {
-    return value.trim();
+function parseExtends(value: unknown): HarnessExtendsRef | HarnessExtendsRef[] | undefined {
+  const single = parseExtendsEntry(value);
+  if (single) {
+    return single;
   }
   if (Array.isArray(value)) {
-    const items = value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+    const items = value.map(parseExtendsEntry).filter((item): item is HarnessExtendsRef => item !== undefined);
     return items.length > 0 ? items : undefined;
   }
   return undefined;
+}
+
+function parseExtendsEntry(value: unknown): HarnessExtendsRef | undefined {
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const source = asString(raw.source)?.trim();
+  if (!source) {
+    return undefined;
+  }
+  const sha256 = asString(raw.sha256)?.trim();
+  return sha256 ? { source, sha256 } : { source };
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

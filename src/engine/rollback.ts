@@ -8,6 +8,7 @@ import {
   writeText,
 } from "../fsutil.js";
 import { MANIFEST_FILENAME } from "../harness/manifest.js";
+import { assertPathInsideRoot } from "../pathsafety.js";
 import type { BackupManifest } from "../types.js";
 import { STATE_DIR } from "../version.js";
 
@@ -39,9 +40,14 @@ export async function rollbackMigration(root: string, backupId?: string): Promis
   const removed: string[] = [];
 
   for (const file of [...manifest.files].reverse()) {
-    const target = path.join(resolved, file.path);
+    const target = assertPathInsideRoot(resolved, path.resolve(resolved, file.path), `rollback target ${file.path}`);
     if (file.existed && file.backupPath) {
-      const previous = await readTextIfExists(path.join(backupRoot, file.backupPath));
+      const backupFile = assertPathInsideRoot(
+        backupRoot,
+        path.resolve(backupRoot, file.backupPath),
+        `rollback backup ${file.backupPath}`,
+      );
+      const previous = await readTextIfExists(backupFile);
       if (previous === undefined) {
         throw new Error(`Backup ${id} is missing ${file.backupPath}.`);
       }
@@ -55,10 +61,11 @@ export async function rollbackMigration(root: string, backupId?: string): Promis
 
   const dirs = [...(manifest.createdDirs ?? [])].sort((left, right) => right.length - left.length);
   for (const relative of dirs) {
-    await removeEmptyDir(path.join(resolved, relative));
+    const dir = assertPathInsideRoot(resolved, path.resolve(resolved, relative), `rollback directory ${relative}`);
+    await removeEmptyDir(dir);
   }
   for (const file of removed) {
-    await pruneEmptyParents(resolved, path.join(resolved, file));
+    await pruneEmptyParents(resolved, path.resolve(resolved, file));
   }
 
   await removeIfExists(backupRoot);

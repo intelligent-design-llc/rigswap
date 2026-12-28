@@ -200,10 +200,16 @@ async function watchedFiles(workspace: Workspace, pull: boolean): Promise<string
         : [loaded.local.extends]
       : [];
     for (const parent of parents) {
-      if (parent.startsWith("github:") || parent.startsWith("npm:") || parent.startsWith("http://") || parent.startsWith("https://")) {
+      const source = typeof parent === "string" ? parent : parent.source;
+      if (
+        source.startsWith("github:") ||
+        source.startsWith("npm:") ||
+        source.startsWith("http://") ||
+        source.startsWith("https://")
+      ) {
         continue;
       }
-      files.add(path.resolve(path.dirname(workspace.manifestPath), parent));
+      files.add(path.resolve(path.dirname(workspace.manifestPath), source.replace(/#sha256=.*$/i, "")));
     }
   } catch {
     // Watch the manifest even if extends cannot be resolved yet.

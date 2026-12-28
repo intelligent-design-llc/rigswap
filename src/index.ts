@@ -23,6 +23,12 @@ export { startWatch, watchHarness } from "./engine/watch.js";
 export { listGitWorktrees, syncWorktrees } from "./engine/worktree.js";
 export { inspectHarness } from "./engine/inspect.js";
 export { resolveHarnessManifest } from "./harness/extends.js";
+export {
+  assertPathInsideRoot,
+  assertSafePathSegment,
+  isPathInsideRoot,
+  isSafePathSegment,
+} from "./pathsafety.js";
 export { validateManifestText, readSchema } from "./schema.js";
 export { runDoctor } from "./engine/doctor.js";
 export { probeModels, recommendRoles } from "./probe.js";

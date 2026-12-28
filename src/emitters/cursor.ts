@@ -8,6 +8,7 @@ import {
   mapMcpUrl,
   mapOauthPlaceholders,
 } from "../mcp.js";
+import { assertSafeEmittedName } from "../pathsafety.js";
 import type { PlanItem, PlannedFile, ProjectIR } from "../types.js";
 
 export interface CursorEmission {
@@ -58,10 +59,11 @@ export function emitCursor(ir: ProjectIR): CursorEmission {
       frontmatter.globs = globs;
       frontmatter.alwaysApply = false;
     }
+    const ruleFile = `${assertSafeEmittedName(rule.name, "rule name")}.mdc`;
     files.push(
       planned(
         ir,
-        `.cursor/rules/${rule.name}.mdc`,
+        `.cursor/rules/${ruleFile}`,
         stringifyFrontmatter(frontmatter, rule.body),
         rule.frontmatterError ? "partial" : "exact",
         rule.source.path,
@@ -70,17 +72,18 @@ export function emitCursor(ir: ProjectIR): CursorEmission {
     );
     items.push({
       source: path.relative(ir.root, rule.source.path) || rule.source.path,
-      destination: `.cursor/rules/${rule.name}.mdc`,
+      destination: `.cursor/rules/${ruleFile}`,
       fidelity: rule.frontmatterError ? "partial" : "exact",
       notes: globs ? `Claude paths mapped to Cursor globs: ${globs}` : "Rule applies to every Cursor session.",
     });
   }
 
   for (const command of ir.commands) {
+    const commandFile = `${assertSafeEmittedName(command.name, "command name")}.md`;
     files.push(
       planned(
         ir,
-        `.cursor/commands/${command.name}.md`,
+        `.cursor/commands/${commandFile}`,
         stringifyFrontmatter(
           command.description ? { description: command.description } : {},
           command.body,
@@ -92,7 +95,7 @@ export function emitCursor(ir: ProjectIR): CursorEmission {
     );
     items.push({
       source: path.relative(ir.root, command.source.path) || command.source.path,
-      destination: `.cursor/commands/${command.name}.md`,
+      destination: `.cursor/commands/${commandFile}`,
       fidelity: command.body.includes("$ARGUMENTS") ? "partial" : "exact",
       notes: command.body.includes("$ARGUMENTS")
         ? "Cursor commands do not expand $ARGUMENTS; review the prompt after migration."

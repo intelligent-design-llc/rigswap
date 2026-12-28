@@ -378,6 +378,9 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write(`Backup: .rigswap/backups/${result.backupId}/ | State: ${result.statePath}\n`);
         process.stdout.write(`Wrote ${result.written.length} file(s) from rigswap.yaml.\n`);
       }
+      if (!flags.json && result.findings.length > 0) {
+        process.stdout.write(formatFindings(result.findings));
+      }
     });
 
   program

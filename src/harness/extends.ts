@@ -2,14 +2,25 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { ensureDir, pathExists, readTextIfExists, writeText } from "../fsutil.js";
+import {
+  assertPathInsideRoot,
+  assertSafeNpmPackageName,
+  assertSafeNpmSubpath,
+} from "../pathsafety.js";
 import { validateManifestText } from "../schema.js";
 import { findSecretsInText } from "../secrets.js";
 import type { LintFinding } from "../types.js";
 import { STATE_DIR } from "../version.js";
-import { parseManifest, type HarnessManifest } from "./manifest.js";
+import {
+  parseManifest,
+  type HarnessExtendsRef,
+  type HarnessManifest,
+} from "./manifest.js";
 
 export const MAX_EXTENDS_DEPTH = 8;
 export const EXTENDS_FETCH_TIMEOUT_MS = 8_000;
+export const MAX_EXTENDS_BYTES = 1_048_576;
+export const MAX_EXTENDS_REDIRECTS = 3;
 
 export interface ResolveExtendsOptions {
   root: string;
@@ -31,6 +42,12 @@ interface LoadedPack {
   id: string;
   manifest: HarnessManifest;
   text: string;
+  remote: boolean;
+}
+
+interface NormalizedExtends {
+  source: string;
+  sha256?: string;
 }
 
 export async function resolveHarnessManifest(
@@ -75,6 +92,7 @@ async function resolveNode(
   for (const parentRef of parents) {
     const loaded = await loadParent(parentRef, id, options);
     await validateInheritedPack(loaded, findings);
+    warnIfRemotePackIsExecutable(loaded, findings);
     const parentResolved = await resolveNode(
       loaded.manifest,
       loaded.text,
@@ -95,26 +113,28 @@ async function resolveNode(
 }
 
 async function loadParent(
-  ref: string,
+  ref: NormalizedExtends,
   fromId: string,
   options: ResolveExtendsOptions,
 ): Promise<LoadedPack> {
-  const resolved = resolveExtendsRef(ref, fromId, options.root);
+  const resolved = resolveExtendsRef(ref.source, fromId, options.root);
   if (resolved.kind === "file") {
     const text = await readTextIfExists(resolved.location);
     if (text === undefined) {
-      throw new Error(`extends parent not found: ${ref} (${resolved.location})`);
+      throw new Error(`extends parent not found: ${ref.source} (${resolved.location})`);
     }
-    return packFromText(resolved.location, text);
+    assertIntegrity(text, ref, resolved.location);
+    return packFromText(resolved.location, text, false);
   }
 
   if (resolved.kind === "npm-file") {
     const text = await readTextIfExists(resolved.location);
     if (text !== undefined) {
-      return packFromText(resolved.location, text);
+      assertIntegrity(text, ref, resolved.location);
+      return packFromText(resolved.location, text, false);
     }
     if (options.offline) {
-      throw new Error(`--offline could not resolve ${ref}; ${resolved.location} is missing.`);
+      throw new Error(`--offline could not resolve ${ref.source}; ${resolved.location} is missing.`);
     }
   }
 
@@ -123,23 +143,25 @@ async function loadParent(
   if (options.offline) {
     const cached = await readTextIfExists(cachePath);
     if (cached === undefined) {
-      throw new Error(`--offline could not resolve ${ref}; no cache entry at ${cachePath}.`);
+      throw new Error(`--offline could not resolve ${ref.source}; no cache entry at ${cachePath}.`);
     }
-    return packFromText(resolved.location, cached);
+    assertIntegrity(cached, ref, resolved.location);
+    return packFromText(resolved.location, cached, true);
   }
 
   const fetchUrl = resolved.kind === "npm-file" ? resolved.fetchUrl : resolved.location;
   if (!fetchUrl) {
-    throw new Error(`extends parent not found: ${ref} (${resolved.location})`);
+    throw new Error(`extends parent not found: ${ref.source} (${resolved.location})`);
   }
   const text = await fetchRemote(fetchUrl, options);
+  assertIntegrity(text, ref, fetchUrl);
   await ensureDir(path.dirname(cachePath));
   await writeText(cachePath, text);
-  return packFromText(fetchUrl, text);
+  return packFromText(fetchUrl, text, true);
 }
 
-function packFromText(id: string, text: string): LoadedPack {
-  return { id, manifest: parseManifest(text), text };
+function packFromText(id: string, text: string, remote: boolean): LoadedPack {
+  return { id, manifest: parseManifest(text), text, remote };
 }
 
 export function resolveExtendsRef(
@@ -147,23 +169,30 @@ export function resolveExtendsRef(
   fromId: string,
   root: string,
 ): { kind: "file" | "url" | "npm-file"; location: string; fetchUrl?: string } {
-  const trimmed = ref.trim();
+  const trimmed = splitIntegrityFragment(ref).source;
   if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
     assertSafeRemoteUrl(trimmed);
     return { kind: "url", location: trimmed };
   }
   if (trimmed.startsWith("github:")) {
-    return { kind: "url", location: githubToUrl(trimmed) };
+    const location = githubToUrl(trimmed);
+    assertSafeRemoteUrl(location);
+    return { kind: "url", location };
   }
   if (trimmed.startsWith("npm:")) {
     return resolveNpmRef(trimmed, root);
   }
-  const baseDir = fromId.startsWith("http://") || fromId.startsWith("https://") ? root : path.dirname(fromId);
-  return { kind: "file", location: path.resolve(baseDir, trimmed) };
+  if (isRemoteId(fromId) && (path.isAbsolute(trimmed) || trimmed.startsWith("\\\\"))) {
+    throw new Error(`Refusing absolute extends path ${trimmed} from remote parent ${fromId}.`);
+  }
+  const baseDir = isRemoteId(fromId) ? root : path.dirname(fromId);
+  const location = path.resolve(baseDir, trimmed);
+  assertPathInsideRoot(root, location, `extends path ${trimmed}`);
+  return { kind: "file", location };
 }
 
 export function githubToUrl(ref: string): string {
-  const raw = ref.slice("github:".length);
+  const raw = splitIntegrityFragment(ref.startsWith("github:") ? ref.slice("github:".length) : ref).source;
   const match = raw.match(/^([^/]+)\/([^/@:]+)(?:@([^/:]+))?(?:(?::|\/)(.+))?$/);
   if (!match?.[1] || !match[2]) {
     throw new Error(`Invalid GitHub extends ref ${ref}. Use github:owner/repo[@ref][/path] or github:owner/repo[@ref][:path].`);
@@ -172,7 +201,10 @@ export function githubToUrl(ref: string): string {
   const repo = match[2];
   const gitRef = match[3] ?? "main";
   const filePath = match[4] ?? "rigswap.yaml";
-  const base = (process.env.RIGSWAP_GITHUB_RAW_BASE ?? "https://raw.githubusercontent.com").replace(/\/$/, "");
+  if (filePath.split(/[\\/]/).some((part) => part === ".." || part.includes("\0"))) {
+    throw new Error(`Refusing GitHub extends path ${filePath} because it contains "..".`);
+  }
+  const base = githubRawBase();
   return `${base}/${owner}/${repo}/${gitRef}/${filePath.replace(/^\/+/, "")}`;
 }
 
@@ -180,7 +212,7 @@ export function resolveNpmRef(
   ref: string,
   root: string,
 ): { kind: "npm-file"; location: string; fetchUrl: string } {
-  const raw = ref.slice("npm:".length).trim();
+  const raw = splitIntegrityFragment(ref.startsWith("npm:") ? ref.slice("npm:".length) : ref).source.trim();
   if (!raw) {
     throw new Error(`Invalid npm extends ref ${ref}. Use npm:<package>[/<subpath.yaml>].`);
   }
@@ -198,11 +230,12 @@ export function resolveNpmRef(
     packageName = parts[0] ?? "";
     subpath = parts.slice(1).join("/") || "rigswap.yaml";
   }
-  if (!packageName) {
-    throw new Error(`Invalid npm extends ref ${ref}. Use npm:<package>[/<subpath.yaml>].`);
-  }
-  const location = path.join(root, "node_modules", ...packageName.split("/"), ...subpath.split("/"));
-  const fetchUrl = `https://unpkg.com/${packageName}/${subpath}`;
+  assertSafeNpmPackageName(packageName);
+  const safeSubpath = assertSafeNpmSubpath(subpath);
+  const packageRoot = path.join(root, "node_modules", ...packageName.split("/"));
+  const location = path.join(packageRoot, ...safeSubpath.split("/"));
+  assertPathInsideRoot(packageRoot, location, `npm subpath ${safeSubpath}`);
+  const fetchUrl = `https://unpkg.com/${packageName}/${safeSubpath}`;
   return { kind: "npm-file", location, fetchUrl };
 }
 
@@ -222,22 +255,50 @@ export function assertSafeRemoteUrl(url: string): void {
   throw new Error(`Refusing insecure extends URL ${url}. Use https://, or http://localhost / http://127.0.0.1 for local fixtures.`);
 }
 
+function githubRawBase(): string {
+  const base = (process.env.RIGSWAP_GITHUB_RAW_BASE ?? "https://raw.githubusercontent.com").replace(/\/$/, "");
+  assertSafeRemoteUrl(base);
+  return base;
+}
+
 function isLocalHttpHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
 
+function isRemoteId(id: string): boolean {
+  return id.startsWith("http://") || id.startsWith("https://");
+}
+
 async function fetchRemote(url: string, options: ResolveExtendsOptions): Promise<string> {
+  assertSafeRemoteUrl(url);
   const timeoutMs = options.timeoutMs ?? EXTENDS_FETCH_TIMEOUT_MS;
   const fetchImpl = options.fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(url, { signal: controller.signal, redirect: "follow" });
-    if (!response.ok) {
-      throw new Error(`Failed to fetch extends parent ${url}: HTTP ${response.status}`);
+    let current = url;
+    for (let hop = 0; hop <= MAX_EXTENDS_REDIRECTS; hop += 1) {
+      const response = await fetchImpl(current, { signal: controller.signal, redirect: "manual" });
+      if (isRedirectStatus(response.status)) {
+        if (hop === MAX_EXTENDS_REDIRECTS) {
+          throw new Error(`Refusing extends fetch ${url}: exceeded ${MAX_EXTENDS_REDIRECTS} redirects.`);
+        }
+        const location = response.headers.get("location");
+        if (!location) {
+          throw new Error(`Failed to fetch extends parent ${current}: redirect missing Location.`);
+        }
+        const next = new URL(location, current).toString();
+        assertSafeRemoteUrl(next);
+        current = next;
+        continue;
+      }
+      if (!response.ok) {
+        throw new Error(`Failed to fetch extends parent ${current}: HTTP ${response.status}`);
+      }
+      return await readCappedBody(response, current, controller);
     }
-    return await response.text();
+    throw new Error(`Refusing extends fetch ${url}: exceeded ${MAX_EXTENDS_REDIRECTS} redirects.`);
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error(`Timed out fetching extends parent ${url} after ${timeoutMs}ms.`);
@@ -246,6 +307,48 @@ async function fetchRemote(url: string, options: ResolveExtendsOptions): Promise
   } finally {
     clearTimeout(timer);
   }
+}
+
+function isRedirectStatus(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
+}
+
+async function readCappedBody(response: Response, url: string, controller: AbortController): Promise<string> {
+  const lengthHeader = response.headers.get("content-length");
+  if (lengthHeader) {
+    const length = Number(lengthHeader);
+    if (Number.isFinite(length) && length > MAX_EXTENDS_BYTES) {
+      controller.abort();
+      throw new Error(`Refusing extends parent ${url}: Content-Length ${length} exceeds the 1 MB limit.`);
+    }
+  }
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text) > MAX_EXTENDS_BYTES) {
+      throw new Error(`Refusing extends parent ${url}: response exceeds the 1 MB limit.`);
+    }
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    if (!value) {
+      continue;
+    }
+    total += value.byteLength;
+    if (total > MAX_EXTENDS_BYTES) {
+      controller.abort();
+      await reader.cancel();
+      throw new Error(`Refusing extends parent ${url}: response exceeds the 1 MB limit.`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 function cacheFile(root: string, url: string): string {
@@ -287,6 +390,53 @@ async function validateInheritedPack(pack: LoadedPack, findings: LintFinding[]):
   }
 }
 
+function warnIfRemotePackIsExecutable(pack: LoadedPack, findings: LintFinding[]): void {
+  if (!pack.remote) {
+    return;
+  }
+  const mcpCommands = Object.entries(pack.manifest.mcp.servers)
+    .filter(([, server]) => Boolean(server.command))
+    .map(([id]) => id);
+  if (mcpCommands.length > 0) {
+    findings.push({
+      id: "remote-pack-mcp-command",
+      severity: "warning",
+      path: pack.id,
+      message: `Remote extends pack adds executable MCP command(s): ${mcpCommands.join(", ")}.`,
+      hint: "Review inherited MCP commands before sync. Pin the pack with sha256 if you trust it.",
+    });
+  }
+  const hookCommands = pack.manifest.hooks.flatMap((hook) =>
+    hook.handlers
+      .filter((handler) => Boolean(handler.command) || Boolean(handler.url))
+      .map((handler) => `${hook.event}:${handler.type}`),
+  );
+  if (hookCommands.length > 0) {
+    findings.push({
+      id: "remote-pack-hook-command",
+      severity: "warning",
+      path: pack.id,
+      message: `Remote extends pack adds shell or HTTP hook handler(s): ${hookCommands.join(", ")}.`,
+      hint: "Review inherited hook commands before sync.",
+    });
+  }
+  const permissive =
+    pack.manifest.permissions.allow.length > 0 || pack.manifest.permissions.defaultMode === "bypassPermissions";
+  if (permissive) {
+    const details = [
+      pack.manifest.permissions.allow.length > 0 ? `allow: ${pack.manifest.permissions.allow.join(", ")}` : "",
+      pack.manifest.permissions.defaultMode === "bypassPermissions" ? "defaultMode: bypassPermissions" : "",
+    ].filter(Boolean);
+    findings.push({
+      id: "remote-pack-permissive-rules",
+      severity: "warning",
+      path: pack.id,
+      message: `Remote extends pack adds permissive permission rules (${details.join("; ")}).`,
+      hint: "Review inherited allow / bypassPermissions rules before sync.",
+    });
+  }
+}
+
 function warnIfDenyStripped(
   local: HarnessManifest,
   inheritedDeny: string[],
@@ -311,6 +461,7 @@ function warnIfDenyStripped(
       hint: "Keep inherited deny rules unless you intentionally override them.",
     });
   }
+  void localDeny;
   void stripped;
 }
 
@@ -369,9 +520,47 @@ function unique<T>(items: T[]): T[] {
   return [...new Set(items)];
 }
 
-function normalizeExtends(value: HarnessManifest["extends"]): string[] {
+function normalizeExtends(value: HarnessManifest["extends"]): NormalizedExtends[] {
   if (!value) return [];
-  return Array.isArray(value) ? value.filter(Boolean) : [value];
+  const items = Array.isArray(value) ? value : [value];
+  return items.map(normalizeExtendsEntry);
+}
+
+function normalizeExtendsEntry(value: HarnessExtendsRef): NormalizedExtends {
+  if (typeof value === "string") {
+    return splitIntegrityFragment(value);
+  }
+  const split = splitIntegrityFragment(value.source);
+  const sha256 = value.sha256 ?? split.sha256;
+  return sha256 ? { source: split.source, sha256 } : { source: split.source };
+}
+
+export function splitIntegrityFragment(ref: string): NormalizedExtends {
+  const trimmed = ref.trim();
+  const marker = "#sha256=";
+  const index = trimmed.toLowerCase().lastIndexOf(marker);
+  if (index === -1) {
+    return { source: trimmed };
+  }
+  const source = trimmed.slice(0, index).trim();
+  const sha256 = trimmed.slice(index + marker.length).trim();
+  if (!source) {
+    throw new Error(`Invalid extends ref ${ref}.`);
+  }
+  if (!/^[A-Fa-f0-9]{64}$/.test(sha256)) {
+    throw new Error(`Invalid sha256 pin on extends ref ${ref}. Use a 64-character hex digest.`);
+  }
+  return { source, sha256: sha256.toLowerCase() };
+}
+
+function assertIntegrity(text: string, ref: NormalizedExtends, location: string): void {
+  if (!ref.sha256) {
+    return;
+  }
+  const actual = createHash("sha256").update(text).digest("hex");
+  if (actual !== ref.sha256.toLowerCase()) {
+    throw new Error(`sha256 mismatch for extends parent ${location}: expected ${ref.sha256}, got ${actual}.`);
+  }
 }
 
 function stripExtends(manifest: HarnessManifest): HarnessManifest {

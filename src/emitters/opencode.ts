@@ -20,6 +20,7 @@ import {
   mapMcpUrl,
   mapOauthPlaceholders,
 } from "../mcp.js";
+import { assertSafeEmittedName, assertSafeRelativeAssetPath } from "../pathsafety.js";
 import { hookPluginHasPartialEvents, renderClaudeHooksPlugin } from "./hooks-plugin.js";
 
 export interface OpenCodeEmission {
@@ -267,15 +268,16 @@ interface AssetDest {
 }
 
 function commandDestination(ir: ProjectIR, scope: "repo" | "global", name: string): AssetDest {
+  const safeName = assertSafeEmittedName(name, "command name");
   if (scope === "global") {
     return {
-      path: `~/.config/opencode/commands/${name}.md`,
-      absolutePath: path.join(ir.homeDir, ".config", "opencode", "commands", `${name}.md`),
+      path: `~/.config/opencode/commands/${safeName}.md`,
+      absolutePath: path.join(ir.homeDir, ".config", "opencode", "commands", ...`${safeName}.md`.split("/")),
     };
   }
   return {
-    path: `.opencode/commands/${name}.md`,
-    absolutePath: path.join(ir.root, ".opencode", "commands", `${name}.md`),
+    path: `.opencode/commands/${safeName}.md`,
+    absolutePath: path.join(ir.root, ".opencode", "commands", ...`${safeName}.md`.split("/")),
   };
 }
 
@@ -285,28 +287,31 @@ function skillDestination(
   dirName: string,
   asset: string,
 ): AssetDest {
+  const safeDir = assertSafeEmittedName(dirName, "skill dirName");
+  const safeAsset = assertSafeRelativeAssetPath(asset, "skill asset");
   if (scope === "global") {
     return {
-      path: `~/.config/opencode/skills/${dirName}/${asset}`,
-      absolutePath: path.join(ir.homeDir, ".config", "opencode", "skills", dirName, asset),
+      path: `~/.config/opencode/skills/${safeDir}/${safeAsset}`,
+      absolutePath: path.join(ir.homeDir, ".config", "opencode", "skills", ...safeDir.split("/"), ...safeAsset.split("/")),
     };
   }
   return {
-    path: `.opencode/skills/${dirName}/${asset}`,
-    absolutePath: path.join(ir.root, ".opencode", "skills", dirName, asset),
+    path: `.opencode/skills/${safeDir}/${safeAsset}`,
+    absolutePath: path.join(ir.root, ".opencode", "skills", ...safeDir.split("/"), ...safeAsset.split("/")),
   };
 }
 
 function agentDestination(ir: ProjectIR, scope: "repo" | "global", name: string): AssetDest {
+  const safeName = assertSafeEmittedName(name, "subagent name");
   if (scope === "global") {
     return {
-      path: `~/.config/opencode/agents/${name}.md`,
-      absolutePath: path.join(ir.homeDir, ".config", "opencode", "agents", `${name}.md`),
+      path: `~/.config/opencode/agents/${safeName}.md`,
+      absolutePath: path.join(ir.homeDir, ".config", "opencode", "agents", ...`${safeName}.md`.split("/")),
     };
   }
   return {
-    path: `.opencode/agents/${name}.md`,
-    absolutePath: path.join(ir.root, ".opencode", "agents", `${name}.md`),
+    path: `.opencode/agents/${safeName}.md`,
+    absolutePath: path.join(ir.root, ".opencode", "agents", ...`${safeName}.md`.split("/")),
   };
 }
 

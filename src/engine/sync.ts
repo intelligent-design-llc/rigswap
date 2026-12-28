@@ -8,7 +8,7 @@ import {
 } from "../harness/manifest.js";
 import { parseProject } from "../parsers/index.js";
 import { collectSourcePaths } from "../parsers/merge.js";
-import type { ScanResult } from "../types.js";
+import type { LintFinding, ScanResult } from "../types.js";
 import { STATE_DIR, VERSION } from "../version.js";
 import { lintProject, scoreCompatibility } from "../lint.js";
 import { isGeneratedHarnessOutput, isManagedOutput } from "../managed.js";
@@ -30,6 +30,7 @@ export interface SyncState {
 export interface SyncResult extends MigrateResult {
   statePath: string;
   planned: string[];
+  findings: LintFinding[];
 }
 
 export interface HarnessCommandOptions {
@@ -81,6 +82,7 @@ export async function syncHarness(
     ...migrated,
     statePath: workspace.global ? `${STATE_DIR}/state.json` : `${STATE_DIR}/state.json`,
     planned: plan.files.map((file) => file.path),
+    findings: loaded.findings,
   };
 }
 
