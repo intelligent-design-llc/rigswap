@@ -30,7 +30,7 @@ export async function inspectHarness(
 export function formatInspect(result: InspectResult): string {
   const lines = [`Resolved harness from ${result.manifestPath}`, ""];
   if (result.local.extends) {
-    lines.push(`extends: ${Array.isArray(result.local.extends) ? result.local.extends.join(", ") : result.local.extends}`, "");
+    lines.push(`extends: ${formatExtends(result.local.extends)}`, "");
   }
   lines.push(stringifyYaml(result.resolved).trimEnd(), "");
   if (result.findings.length > 0) {
@@ -41,4 +41,11 @@ export function formatInspect(result: InspectResult): string {
     lines.push("");
   }
   return `${lines.join("\n")}\n`;
+}
+
+function formatExtends(value: NonNullable<InspectResult["local"]["extends"]>): string {
+  const items = Array.isArray(value) ? value : [value];
+  return items
+    .map((item) => (typeof item === "string" ? item : item.sha256 ? `${item.source} (sha256=${item.sha256})` : item.source))
+    .join(", ");
 }

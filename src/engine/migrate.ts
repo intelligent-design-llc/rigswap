@@ -8,6 +8,7 @@ import {
   sha256,
   writeText,
 } from "../fsutil.js";
+import { assertPathInsideRoot } from "../pathsafety.js";
 import type { BackupManifest, MigrationPlan, RunManifest } from "../types.js";
 import { STATE_DIR, VERSION } from "../version.js";
 import { diffPlan } from "./diff.js";
@@ -23,6 +24,7 @@ export async function migratePlan(
   plan: MigrationPlan,
   options: { dryRun: boolean; skipGitignore?: boolean },
 ): Promise<MigrateResult> {
+  assertPlanContained(plan);
   const diffs = await diffPlan(plan);
   const changing = diffs.filter((diff) => diff.status !== "unchanged");
   if (options.dryRun) {
@@ -52,11 +54,12 @@ export async function migratePlan(
   const written: string[] = [];
   const createdDirs = new Set<string>();
   for (const file of plan.files) {
-    const current = await readTextIfExists(file.absolutePath);
+    const absolutePath = assertPathInsideRoot(plan.root, file.absolutePath, `write target ${file.path}`);
+    const current = await readTextIfExists(absolutePath);
     if (current === file.content) {
       continue;
     }
-    for (const dir of await missingAncestors(plan.root, file.absolutePath)) {
+    for (const dir of await missingAncestors(plan.root, absolutePath)) {
       createdDirs.add(path.relative(plan.root, dir));
     }
     const record: BackupManifest["files"][number] = {
@@ -65,11 +68,12 @@ export async function migratePlan(
     };
     if (current !== undefined) {
       const backupPath = path.join("files", file.path);
+      const backupAbsolute = assertPathInsideRoot(backupRoot, path.join(backupRoot, backupPath), `backup path ${file.path}`);
       record.backupPath = backupPath;
-      await writeText(path.join(backupRoot, backupPath), current);
+      await writeText(backupAbsolute, current);
     }
     manifest.files.push(record);
-    await writeText(file.absolutePath, file.content, file.mode);
+    await writeText(absolutePath, file.content, file.mode);
     written.push(file.path);
   }
 
@@ -171,4 +175,10 @@ async function allocateBackupId(root: string): Promise<string> {
 
 export async function copyBackupFile(from: string, to: string): Promise<void> {
   await copyFileEnsuringDir(from, to);
+}
+
+function assertPlanContained(plan: MigrationPlan): void {
+  for (const file of plan.files) {
+    assertPathInsideRoot(plan.root, path.resolve(file.absolutePath), `planned file ${file.path}`);
+  }
 }

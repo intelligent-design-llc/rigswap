@@ -13,6 +13,10 @@ inputs:
     description: Node.js version used to run the CLI
     required: false
     default: "22"
+  version:
+    description: rigswap npm package version to run
+    required: false
+    default: "0.7.1"
   args:
     description: Extra arguments appended to rigswap drift
     required: false
@@ -26,9 +30,15 @@ runs:
     - name: rigswap drift
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      run: npx --yes rigswap drift ${{ inputs.args }}
+      env:
+        RIGSWAP_VERSION: ${{ inputs.version }}
+        RIGSWAP_ARGS: ${{ inputs.args }}
+      run: npx --yes "rigswap@${RIGSWAP_VERSION}" drift ${RIGSWAP_ARGS}
     - name: rigswap verify
       if: ${{ inputs.verify == 'true' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      run: npx --yes rigswap verify ${{ inputs.args }}
+      env:
+        RIGSWAP_VERSION: ${{ inputs.version }}
+        RIGSWAP_ARGS: ${{ inputs.args }}
+      run: npx --yes "rigswap@${RIGSWAP_VERSION}" verify ${RIGSWAP_ARGS}

@@ -141,6 +141,13 @@ function validateAgainstSchema(
         errors.push(`${pointer} is missing required property ${key}.`);
       }
     }
+    if (schema.propertyNames && typeof schema.propertyNames === "object") {
+      for (const key of Object.keys(record)) {
+        errors.push(
+          ...validateAgainstSchema(key, schema.propertyNames as Record<string, unknown>, root, `${pointer} property ${key}`),
+        );
+      }
+    }
     for (const [key, child] of Object.entries(record)) {
       const childSchema = properties[key];
       if (childSchema) {

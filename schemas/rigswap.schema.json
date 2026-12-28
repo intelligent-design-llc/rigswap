@@ -10,7 +10,7 @@
     "version": { "const": 1 },
     "generator": { "type": "string" },
     "extends": {
-      "description": "Parent rigs applied in order. Local keys take precedence after a deterministic deep merge. Accepts local paths, github:owner/repo[/path][@ref], npm:<package>[/<subpath>], and https:// YAML URLs.",
+      "description": "Parent rigs applied in order. Local keys take precedence after a deterministic deep merge. Accepts local paths, github:owner/repo[/path][@ref], npm:<package>[/<subpath>], https:// YAML URLs, optional #sha256=<hex> pins, and { source, sha256 } objects.",
       "oneOf": [
         { "$ref": "#/$defs/extendsRef" },
         {
@@ -49,6 +49,7 @@
       "properties": {
         "servers": {
           "type": "object",
+          "propertyNames": { "$ref": "#/$defs/pathSegment" },
           "additionalProperties": { "$ref": "#/$defs/mcpServer" }
         }
       }
@@ -85,17 +86,42 @@
     }
   },
   "$defs": {
-    "extendsRef": {
+    "pathSegment": {
       "type": "string",
       "minLength": 1,
-      "pattern": "^(?:github:[^\\s]+|npm:[^\\s]+|https://[^\\s]+|http://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:/[^\\s]*)?|[^\\s]+)$"
+      "pattern": "^(?!\\.\\.?$)(?!.*\\.\\.)[^/\\\\\\u0000]+$"
+    },
+    "sha256Hex": {
+      "type": "string",
+      "pattern": "^[A-Fa-f0-9]{64}$"
+    },
+    "extendsRef": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?:github:[^\\s]+|npm:[^\\s]+|https://[^\\s]+|http://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::\\d+)?(?:/[^\\s]*)?|[^\\s]+)(?:#sha256=[A-Fa-f0-9]{64})?$"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["source"],
+          "properties": {
+            "source": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": { "$ref": "#/$defs/sha256Hex" }
+          }
+        }
+      ]
     },
     "rule": {
       "type": "object",
       "additionalProperties": false,
       "required": ["name", "body"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
+        "name": { "$ref": "#/$defs/pathSegment" },
         "paths": { "type": "array", "items": { "type": "string" } },
         "body": { "type": "string" }
       }
@@ -105,8 +131,8 @@
       "additionalProperties": false,
       "required": ["name", "body"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
-        "dirName": { "type": "string" },
+        "name": { "$ref": "#/$defs/pathSegment" },
+        "dirName": { "$ref": "#/$defs/pathSegment" },
         "description": { "type": "string" },
         "body": { "type": "string" }
       }
@@ -116,7 +142,7 @@
       "additionalProperties": false,
       "required": ["name", "body"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
+        "name": { "$ref": "#/$defs/pathSegment" },
         "description": { "type": "string" },
         "body": { "type": "string" }
       }
@@ -126,7 +152,7 @@
       "additionalProperties": false,
       "required": ["name", "body"],
       "properties": {
-        "name": { "type": "string", "minLength": 1 },
+        "name": { "$ref": "#/$defs/pathSegment" },
         "description": { "type": "string" },
         "tools": { "type": "array", "items": { "type": "string" } },
         "model": { "type": "string" },

@@ -1,7 +1,7 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.7  
+**Status:** v0.7.1  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
@@ -120,6 +120,8 @@ v0.5 adds canonical `rigswap.yaml`, `init` / `sync` / `drift`, `doctor --live`, 
 v0.6 adds JSON Schema validation, `extends:`, two-way `pull`, user-level `--global` rigs, `inspect`, a GitHub Action, pre-commit hooks, and a 3-OS CI matrix.
 
 v0.7 adds remote `extends:` packs (`github:`, `npm:`, `https://`), `rigswap watch`, Zed and Amp targets, git worktree sync, global Codex file emission, `rollback --all`, and distinct default model aliases.
+
+v0.7.1 hardens path containment for generated files and `extends:` reads, caps remote pack downloads, supports sha256 pins, and warns when remote packs introduce executable commands or permissive rules.
 
 ---
 

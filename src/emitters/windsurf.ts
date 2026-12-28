@@ -7,6 +7,7 @@ import {
   mapMcpHeaders,
   mapMcpUrl,
 } from "../mcp.js";
+import { assertSafeEmittedName } from "../pathsafety.js";
 import type { PlanItem, PlannedFile, ProjectIR } from "../types.js";
 import { WINDSURF_RULE_CHAR_LIMIT } from "../version.js";
 
@@ -61,10 +62,11 @@ export function emitWindsurf(ir: ProjectIR): WindsurfEmission {
       frontmatter.globs = globs;
     }
     const oversized = rule.body.length > WINDSURF_RULE_CHAR_LIMIT;
+    const ruleFile = `${assertSafeEmittedName(rule.name, "rule name")}.md`;
     files.push(
       planned(
         ir,
-        `.windsurf/rules/${rule.name}.md`,
+        `.windsurf/rules/${ruleFile}`,
         stringifyFrontmatter(frontmatter, rule.body),
         oversized || rule.frontmatterError ? "partial" : "exact",
         rule.source.path,
@@ -73,7 +75,7 @@ export function emitWindsurf(ir: ProjectIR): WindsurfEmission {
     );
     items.push({
       source: path.relative(ir.root, rule.source.path) || rule.source.path,
-      destination: `.windsurf/rules/${rule.name}.md`,
+      destination: `.windsurf/rules/${ruleFile}`,
       fidelity: oversized || rule.frontmatterError ? "partial" : "exact",
       notes: oversized
         ? `Rule exceeds Windsurf's ${WINDSURF_RULE_CHAR_LIMIT} character limit.`
@@ -84,10 +86,11 @@ export function emitWindsurf(ir: ProjectIR): WindsurfEmission {
   }
 
   for (const command of ir.commands) {
+    const commandFile = `${assertSafeEmittedName(command.name, "command name")}.md`;
     files.push(
       planned(
         ir,
-        `.windsurf/workflows/${command.name}.md`,
+        `.windsurf/workflows/${commandFile}`,
         command.body.endsWith("\n") ? command.body : `${command.body}\n`,
         "partial",
         command.source.path,
@@ -96,7 +99,7 @@ export function emitWindsurf(ir: ProjectIR): WindsurfEmission {
     );
     items.push({
       source: path.relative(ir.root, command.source.path) || command.source.path,
-      destination: `.windsurf/workflows/${command.name}.md`,
+      destination: `.windsurf/workflows/${commandFile}`,
       fidelity: "partial",
       notes: "Claude slash commands map to Windsurf workflows.",
     });

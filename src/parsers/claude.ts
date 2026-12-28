@@ -62,6 +62,7 @@ export async function parseClaudeProject(options: ParseOptions): Promise<Project
     artifacts: [],
     settingsFiles: [],
     unconverted: [],
+    parseFindings: [],
   };
 
   if (options.scope === "repo" || options.scope === "all") {
@@ -353,6 +354,16 @@ async function collectClaudeJsonMcps(
 ): Promise<void> {
   if (!(await pathExists(filePath))) {
     return;
+  }
+  if (mode === "repo") {
+    ir.parseFindings ??= [];
+    ir.parseFindings.push({
+      id: "claude-json-project-mcp-read",
+      severity: "info",
+      path: filePath,
+      message: "Read ~/.claude.json for project MCP entries during repo-scope scan.",
+      hint: "Repo-scope scan looks up this project's MCP servers in the user Claude config; no other home files are read.",
+    });
   }
   let parsed: unknown;
   try {
