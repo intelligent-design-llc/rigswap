@@ -7,6 +7,7 @@ import {
   removeIfExists,
   writeText,
 } from "../fsutil.js";
+import { MANIFEST_FILENAME } from "../harness/manifest.js";
 import type { BackupManifest } from "../types.js";
 import { STATE_DIR } from "../version.js";
 
@@ -14,6 +15,12 @@ export interface RollbackResult {
   backupId: string;
   restored: string[];
   removed: string[];
+}
+
+export interface RollbackAllResult {
+  backups: RollbackResult[];
+  removedManifest: boolean;
+  prunedState: boolean;
 }
 
 export async function rollbackMigration(root: string, backupId?: string): Promise<RollbackResult> {
@@ -58,6 +65,43 @@ export async function rollbackMigration(root: string, backupId?: string): Promis
   await pruneRigswapState(resolved);
 
   return { backupId: id, restored, removed };
+}
+
+export async function rollbackAll(
+  root: string,
+  options: { removeManifest?: boolean; manifestPath?: string } = {},
+): Promise<RollbackAllResult> {
+  const resolved = path.resolve(root);
+  const backups: RollbackResult[] = [];
+  while (await latestBackupId(resolved)) {
+    backups.push(await rollbackMigration(resolved));
+  }
+  if (backups.length === 0 && !options.removeManifest) {
+    throw new Error("No rigswap backups found in .rigswap/backups/.");
+  }
+
+  let removedManifest = false;
+  if (options.removeManifest) {
+    const manifestPath = options.manifestPath ?? path.join(resolved, MANIFEST_FILENAME);
+    if (await pathExists(manifestPath)) {
+      await removeIfExists(manifestPath);
+      removedManifest = true;
+    }
+    await pruneRigswapState(resolved);
+    const stateDir = path.join(resolved, STATE_DIR);
+    if (await pathExists(stateDir)) {
+      const leftovers = await readdir(stateDir);
+      if (leftovers.length === 0) {
+        await removeIfExists(stateDir);
+      }
+    }
+  }
+
+  return {
+    backups,
+    removedManifest,
+    prunedState: !(await pathExists(path.join(resolved, STATE_DIR))),
+  };
 }
 
 async function pruneEmptyParents(root: string, filePath: string): Promise<void> {

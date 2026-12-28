@@ -21,8 +21,8 @@ export const BACKEND_PRESETS: Record<BackendId, BackendPreset> = {
     models: {
       "local-fast": "foundation-sec-8b",
       "local-coder": "qwen3-coder-30b-a3b",
-      "local-reasoning": "qwen3-coder-30b-a3b",
-      "frontier-fallback": "qwen3-coder-30b-a3b",
+      "local-reasoning": "qwen3-32b",
+      "frontier-fallback": "qwen3-32b",
     },
   },
   ollama: {
@@ -34,8 +34,8 @@ export const BACKEND_PRESETS: Record<BackendId, BackendPreset> = {
     models: {
       "local-fast": "qwen2.5-coder:7b",
       "local-coder": "qwen2.5-coder:32b",
-      "local-reasoning": "qwen2.5-coder:32b",
-      "frontier-fallback": "qwen2.5-coder:32b",
+      "local-reasoning": "deepseek-r1:32b",
+      "frontier-fallback": "deepseek-r1:32b",
     },
   },
   litellm: {
@@ -73,8 +73,8 @@ export const BACKEND_PRESETS: Record<BackendId, BackendPreset> = {
     models: {
       "local-fast": "openai/gpt-4o-mini",
       "local-coder": "openai/gpt-4o",
-      "local-reasoning": "openai/gpt-4o",
-      "frontier-fallback": "openai/gpt-4o",
+      "local-reasoning": "openai/o3",
+      "frontier-fallback": "openai/o3",
     },
   },
   venice: {

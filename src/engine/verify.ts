@@ -31,6 +31,12 @@ const GENERATED_CANDIDATES = [
   ".continue/config.yaml",
   ".goose/config.yaml",
   ".goosehints",
+  ".codex/AGENTS.md",
+  ".rules",
+  ".zed/settings.json",
+  ".amp/settings.json",
+  ".config/zed/settings.json",
+  ".config/amp/settings.json",
   "rigswap.yaml",
 ];
 
@@ -93,6 +99,10 @@ export async function verifyProject(
     path.join(resolved, ".codex"),
     path.join(resolved, ".config", "opencode"),
     path.join(resolved, ".config", "goose"),
+    path.join(resolved, ".config", "zed"),
+    path.join(resolved, ".config", "amp"),
+    path.join(resolved, ".zed"),
+    path.join(resolved, ".amp"),
     path.join(resolved, ".rigswap", "generated"),
   ];
   for (const dir of generatedDirs) {

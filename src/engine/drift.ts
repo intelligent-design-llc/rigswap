@@ -2,7 +2,7 @@ import path from "node:path";
 import { pathExists, readTextIfExists, sha256 } from "../fsutil.js";
 import { loadHarness } from "../harness/load.js";
 import { MANIFEST_FILENAME } from "../harness/manifest.js";
-import { planMigration } from "./plan.js";
+import { mergeExistingManagedMarkdown, planMigration } from "./plan.js";
 import { readSyncState, scanFromManifest } from "./sync.js";
 import { relocatePlanForGlobal } from "./global-paths.js";
 import type { Workspace } from "./workspace.js";
@@ -58,6 +58,7 @@ export async function detectDrift(
   });
   if (workspace.global) {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
+    plan = { ...plan, files: await mergeExistingManagedMarkdown(plan.files) };
   }
 
   const expected = new Map(plan.files.map((file) => [file.path, sha256(file.content)]));

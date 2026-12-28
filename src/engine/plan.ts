@@ -5,10 +5,12 @@ import { emitCline } from "../emitters/cline.js";
 import { emitCodex } from "../emitters/codex.js";
 import { emitContinue } from "../emitters/continue.js";
 import { emitCursor } from "../emitters/cursor.js";
+import { emitAmp } from "../emitters/amp.js";
 import { emitGoose } from "../emitters/goose.js";
 import { emitLiteLLM } from "../emitters/litellm.js";
 import { emitOpenCode } from "../emitters/opencode.js";
 import { emitWindsurf } from "../emitters/windsurf.js";
+import { emitZed } from "../emitters/zed.js";
 import { resolveBackend } from "../mappers.js";
 import { detectOpenCodeVersion } from "../opencode-version.js";
 import { readTextIfExists } from "../fsutil.js";
@@ -64,7 +66,9 @@ export async function planMigration(
     targets.includes("windsurf") ||
     targets.includes("cline") ||
     targets.includes("continue") ||
-    targets.includes("goose")
+    targets.includes("goose") ||
+    targets.includes("zed") ||
+    targets.includes("amp")
   ) {
     const emitted = emitAgentsMd(scan.ir);
     files.push(...emitted.files);
@@ -115,9 +119,19 @@ export async function planMigration(
     files.push(...emitted.files);
     items.push(...emitted.items);
   }
+  if (targets.includes("zed")) {
+    const emitted = await emitZed(scan.ir);
+    files.push(...emitted.files);
+    items.push(...emitted.items);
+  }
+  if (targets.includes("amp")) {
+    const emitted = await emitAmp(scan.ir);
+    files.push(...emitted.files);
+    items.push(...emitted.items);
+  }
 
   const guarded = guardSourceOverwrites(scan, dedupeFiles(files), items);
-  const mergedFiles = await mergeExistingAgentsMd(guarded.files);
+  const mergedFiles = await mergeExistingManagedMarkdown(guarded.files);
 
   return {
     root: scan.root,
@@ -164,10 +178,11 @@ function guardSourceOverwrites(
   return { files: kept, items: nextItems, skipped };
 }
 
-async function mergeExistingAgentsMd(files: PlannedFile[]): Promise<PlannedFile[]> {
+export async function mergeExistingManagedMarkdown(files: PlannedFile[]): Promise<PlannedFile[]> {
   const merged: PlannedFile[] = [];
   for (const file of files) {
-    if (path.basename(file.path) !== "AGENTS.md") {
+    const base = path.basename(file.path);
+    if (base !== "AGENTS.md" && base !== ".rules") {
       merged.push(file);
       continue;
     }

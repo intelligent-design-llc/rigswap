@@ -11,9 +11,9 @@ import { collectSourcePaths } from "../parsers/merge.js";
 import type { ScanResult } from "../types.js";
 import { STATE_DIR, VERSION } from "../version.js";
 import { lintProject, scoreCompatibility } from "../lint.js";
-import { isManagedOutput } from "../managed.js";
+import { isGeneratedHarnessOutput, isManagedOutput } from "../managed.js";
 import { migratePlan, type MigrateResult } from "./migrate.js";
-import { planMigration } from "./plan.js";
+import { mergeExistingManagedMarkdown, planMigration } from "./plan.js";
 import { parseFrom } from "./options.js";
 import { relocatePlanForGlobal } from "./global-paths.js";
 import { resolveHomeDir } from "../home.js";
@@ -68,6 +68,7 @@ export async function syncHarness(
   });
   if (workspace.global) {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
+    plan = { ...plan, files: await mergeExistingManagedMarkdown(plan.files) };
   }
   const migrated = await migratePlan(plan, {
     dryRun: Boolean(options.dryRun),
@@ -102,7 +103,7 @@ export async function scanFromManifest(
     if (await isManagedOutput(root, resolved)) {
       continue;
     }
-    if (isAgentsMdPath(resolved)) {
+    if (isAgentsMdPath(resolved) || isGeneratedHarnessOutput(root, resolved)) {
       continue;
     }
     protectedPaths.add(resolved);

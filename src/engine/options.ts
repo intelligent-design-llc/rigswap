@@ -35,6 +35,8 @@ const TARGETS: TargetId[] = [
   "cline",
   "continue",
   "goose",
+  "zed",
+  "amp",
 ];
 
 const SOURCES: SourceId[] = ["claude", "codex", "cursor", "windsurf", "copilot", "cline", "continue", "goose"];
@@ -142,7 +144,7 @@ export function resolveTargets(preset: PresetId, targetCsv?: string): TargetId[]
   for (const target of parsed) {
     if (!TARGETS.includes(target as TargetId)) {
       throw new Error(
-        `Invalid --target ${target}. Use agents-md, opencode, codex, litellm, cursor, aider, windsurf, cline, continue, goose.`,
+        `Invalid --target ${target}. Use agents-md, opencode, codex, litellm, cursor, aider, windsurf, cline, continue, goose, zed, amp.`,
       );
     }
   }

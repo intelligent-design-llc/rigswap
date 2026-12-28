@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { ensureDir, pathExists, readTextIfExists, writeText } from "../fsutil.js";
+import { validateManifestText } from "../schema.js";
 import { findSecretsInText } from "../secrets.js";
 import type { LintFinding } from "../types.js";
 import { STATE_DIR } from "../version.js";
@@ -73,7 +74,7 @@ async function resolveNode(
   let merged = emptyInherited();
   for (const parentRef of parents) {
     const loaded = await loadParent(parentRef, id, options);
-    lintInheritedPack(loaded, findings);
+    await validateInheritedPack(loaded, findings);
     const parentResolved = await resolveNode(
       loaded.manifest,
       loaded.text,
@@ -104,35 +105,58 @@ async function loadParent(
     if (text === undefined) {
       throw new Error(`extends parent not found: ${ref} (${resolved.location})`);
     }
-    return { id: resolved.location, manifest: parseManifest(text), text };
+    return packFromText(resolved.location, text);
   }
 
-  const cachePath = cacheFile(options.root, resolved.location);
+  if (resolved.kind === "npm-file") {
+    const text = await readTextIfExists(resolved.location);
+    if (text !== undefined) {
+      return packFromText(resolved.location, text);
+    }
+    if (options.offline) {
+      throw new Error(`--offline could not resolve ${ref}; ${resolved.location} is missing.`);
+    }
+  }
+
+  const cacheKey = resolved.kind === "npm-file" ? resolved.fetchUrl ?? resolved.location : resolved.location;
+  const cachePath = cacheFile(options.root, cacheKey);
   if (options.offline) {
     const cached = await readTextIfExists(cachePath);
     if (cached === undefined) {
       throw new Error(`--offline could not resolve ${ref}; no cache entry at ${cachePath}.`);
     }
-    return { id: resolved.location, manifest: parseManifest(cached), text: cached };
+    return packFromText(resolved.location, cached);
   }
 
-  const text = await fetchRemote(resolved.location, options);
+  const fetchUrl = resolved.kind === "npm-file" ? resolved.fetchUrl : resolved.location;
+  if (!fetchUrl) {
+    throw new Error(`extends parent not found: ${ref} (${resolved.location})`);
+  }
+  const text = await fetchRemote(fetchUrl, options);
   await ensureDir(path.dirname(cachePath));
   await writeText(cachePath, text);
-  return { id: resolved.location, manifest: parseManifest(text), text };
+  return packFromText(fetchUrl, text);
+}
+
+function packFromText(id: string, text: string): LoadedPack {
+  return { id, manifest: parseManifest(text), text };
 }
 
 export function resolveExtendsRef(
   ref: string,
   fromId: string,
   root: string,
-): { kind: "file" | "url"; location: string } {
+): { kind: "file" | "url" | "npm-file"; location: string; fetchUrl?: string } {
   const trimmed = ref.trim();
   if (trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+    assertSafeRemoteUrl(trimmed);
     return { kind: "url", location: trimmed };
   }
   if (trimmed.startsWith("github:")) {
     return { kind: "url", location: githubToUrl(trimmed) };
+  }
+  if (trimmed.startsWith("npm:")) {
+    return resolveNpmRef(trimmed, root);
   }
   const baseDir = fromId.startsWith("http://") || fromId.startsWith("https://") ? root : path.dirname(fromId);
   return { kind: "file", location: path.resolve(baseDir, trimmed) };
@@ -140,9 +164,9 @@ export function resolveExtendsRef(
 
 export function githubToUrl(ref: string): string {
   const raw = ref.slice("github:".length);
-  const match = raw.match(/^([^/]+)\/([^@/:]+)(?:@([^:]+))?(?::(.+))?$/);
+  const match = raw.match(/^([^/]+)\/([^/@:]+)(?:@([^/:]+))?(?:(?::|\/)(.+))?$/);
   if (!match?.[1] || !match[2]) {
-    throw new Error(`Invalid GitHub extends ref ${ref}. Use github:owner/repo[@ref][:path].`);
+    throw new Error(`Invalid GitHub extends ref ${ref}. Use github:owner/repo[@ref][/path] or github:owner/repo[@ref][:path].`);
   }
   const owner = match[1];
   const repo = match[2];
@@ -150,6 +174,57 @@ export function githubToUrl(ref: string): string {
   const filePath = match[4] ?? "rigswap.yaml";
   const base = (process.env.RIGSWAP_GITHUB_RAW_BASE ?? "https://raw.githubusercontent.com").replace(/\/$/, "");
   return `${base}/${owner}/${repo}/${gitRef}/${filePath.replace(/^\/+/, "")}`;
+}
+
+export function resolveNpmRef(
+  ref: string,
+  root: string,
+): { kind: "npm-file"; location: string; fetchUrl: string } {
+  const raw = ref.slice("npm:".length).trim();
+  if (!raw) {
+    throw new Error(`Invalid npm extends ref ${ref}. Use npm:<package>[/<subpath.yaml>].`);
+  }
+  const scoped = raw.startsWith("@");
+  const parts = raw.split("/").filter(Boolean);
+  let packageName: string;
+  let subpath: string;
+  if (scoped) {
+    if (parts.length < 2) {
+      throw new Error(`Invalid npm extends ref ${ref}. Use npm:@scope/name[/<subpath.yaml>].`);
+    }
+    packageName = `${parts[0]}/${parts[1]}`;
+    subpath = parts.slice(2).join("/") || "rigswap.yaml";
+  } else {
+    packageName = parts[0] ?? "";
+    subpath = parts.slice(1).join("/") || "rigswap.yaml";
+  }
+  if (!packageName) {
+    throw new Error(`Invalid npm extends ref ${ref}. Use npm:<package>[/<subpath.yaml>].`);
+  }
+  const location = path.join(root, "node_modules", ...packageName.split("/"), ...subpath.split("/"));
+  const fetchUrl = `https://unpkg.com/${packageName}/${subpath}`;
+  return { kind: "npm-file", location, fetchUrl };
+}
+
+export function assertSafeRemoteUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`Invalid extends URL ${url}.`);
+  }
+  if (parsed.protocol === "https:") {
+    return;
+  }
+  if (parsed.protocol === "http:" && isLocalHttpHost(parsed.hostname)) {
+    return;
+  }
+  throw new Error(`Refusing insecure extends URL ${url}. Use https://, or http://localhost / http://127.0.0.1 for local fixtures.`);
+}
+
+function isLocalHttpHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
 
 async function fetchRemote(url: string, options: ResolveExtendsOptions): Promise<string> {
@@ -197,6 +272,17 @@ function lintInheritedPack(pack: LoadedPack, findings: LintFinding[]): void {
       severity: "error",
       path: pack.id,
       message: `Inherited rig failed to parse: ${message}`,
+    });
+  }
+}
+
+async function validateInheritedPack(pack: LoadedPack, findings: LintFinding[]): Promise<void> {
+  lintInheritedPack(pack, findings);
+  const schemaFindings = await validateManifestText(pack.text, pack.id);
+  for (const finding of schemaFindings) {
+    findings.push({
+      ...finding,
+      id: finding.id === "invalid-manifest-schema" ? "inherited-invalid-schema" : finding.id,
     });
   }
 }
