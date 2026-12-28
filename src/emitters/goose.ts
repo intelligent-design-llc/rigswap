@@ -2,7 +2,13 @@ import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import { logicalTierFromModel, type BackendPreset } from "../mappers.js";
 import { isRemoteTransport, mapMcpArgs, mapMcpEnv } from "../mcp.js";
-import type { PlanItem, PlannedFile, ProjectIR } from "../types.js";
+import {
+  collectEnvRefs,
+  isEnvReference,
+  looksLikeSecretValue,
+  placeholderEnvName,
+} from "../secrets.js";
+import type { McpServer, PlanItem, PlannedFile, ProjectIR } from "../types.js";
 import { MANAGED_END, MANAGED_START } from "../version.js";
 
 export interface GooseEmission {
@@ -35,9 +41,11 @@ export function emitGoose(ir: ProjectIR, backend: BackendPreset): GooseEmission 
         enabled: true,
       };
     } else {
+      const headers = gooseHeaders(server);
       extensions[server.id] = {
-        type: "sse",
+        type: server.transport === "sse" ? "sse" : "streamable_http",
         uri: server.url ?? "",
+        ...(Object.keys(headers).length > 0 ? { headers } : {}),
         enabled: true,
       };
     }
@@ -74,6 +82,25 @@ export function emitGoose(ir: ProjectIR, backend: BackendPreset): GooseEmission 
   });
 
   return { files, items };
+}
+
+function gooseHeaders(server: McpServer): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(server.headers)) {
+    headers[key] = gooseHeaderValue(server.id, key, value);
+  }
+  return headers;
+}
+
+function gooseHeaderValue(serverId: string, key: string, value: string): string {
+  if (isEnvReference(value) || collectEnvRefs(value).length > 0) {
+    return value;
+  }
+  if (looksLikeSecretValue(value) || /(?:key|token|secret|password|authorization)/i.test(key)) {
+    const prefix = /^Bearer\s+/i.test(value.trim()) ? "Bearer " : "";
+    return `${prefix}\${${placeholderEnvName(serverId, key)}}`;
+  }
+  return value;
 }
 
 function renderHints(ir: ProjectIR): string {

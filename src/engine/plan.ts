@@ -11,6 +11,8 @@ import { emitOpenCode } from "../emitters/opencode.js";
 import { emitWindsurf } from "../emitters/windsurf.js";
 import { resolveBackend } from "../mappers.js";
 import { detectOpenCodeVersion } from "../opencode-version.js";
+import { readTextIfExists } from "../fsutil.js";
+import { mergeUnmanagedAgentsMd } from "../managed.js";
 import { collectSourcePaths } from "../parsers/merge.js";
 import type {
   BackendId,
@@ -115,6 +117,7 @@ export async function planMigration(
   }
 
   const guarded = guardSourceOverwrites(scan, dedupeFiles(files), items);
+  const mergedFiles = await mergeExistingAgentsMd(guarded.files);
 
   return {
     root: scan.root,
@@ -122,7 +125,7 @@ export async function planMigration(
     backend: options.backend,
     targets,
     items: guarded.items,
-    files: guarded.files,
+    files: mergedFiles,
     findings: scan.findings,
     score: scan.score,
     opencodeVersion: detection.version,
@@ -159,6 +162,23 @@ function guardSourceOverwrites(
     });
   }
   return { files: kept, items: nextItems, skipped };
+}
+
+async function mergeExistingAgentsMd(files: PlannedFile[]): Promise<PlannedFile[]> {
+  const merged: PlannedFile[] = [];
+  for (const file of files) {
+    if (path.basename(file.path) !== "AGENTS.md") {
+      merged.push(file);
+      continue;
+    }
+    const existing = await readTextIfExists(file.absolutePath);
+    if (existing === undefined) {
+      merged.push(file);
+      continue;
+    }
+    merged.push({ ...file, content: mergeUnmanagedAgentsMd(existing, file.content) });
+  }
+  return merged;
 }
 
 function dedupeFiles<T extends { path: string }>(files: T[]): T[] {

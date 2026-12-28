@@ -102,6 +102,9 @@ export async function scanFromManifest(
     if (await isManagedOutput(root, resolved)) {
       continue;
     }
+    if (isAgentsMdPath(resolved)) {
+      continue;
+    }
     protectedPaths.add(resolved);
   }
   ir.protectedPaths = [...protectedPaths];
@@ -145,4 +148,8 @@ export async function writeSyncState(
     files: hashes,
   };
   await writeText(path.join(root, STATE_DIR, "state.json"), `${JSON.stringify(state, null, 2)}\n`);
+}
+
+function isAgentsMdPath(filePath: string): boolean {
+  return path.basename(filePath) === "AGENTS.md";
 }

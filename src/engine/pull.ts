@@ -310,6 +310,11 @@ function extractManagedMarkdown(content: string): { instructions: string; rules:
 }
 
 function stripManaged(content: string): string {
+  const start = content.indexOf(MANAGED_START);
+  const end = content.indexOf(MANAGED_END);
+  if (start !== -1 && end !== -1 && end > start) {
+    return content.slice(start + MANAGED_START.length, end).trim();
+  }
   return content.replace(MANAGED_START, "").replace(MANAGED_END, "").trim();
 }
 
