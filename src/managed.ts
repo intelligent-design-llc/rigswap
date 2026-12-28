@@ -34,6 +34,53 @@ export async function isManagedOutput(root: string, filePath: string): Promise<b
   return Boolean(text && (text.includes(MANAGED_START) || text.includes("rigswap:managed")));
 }
 
+export function isGeneratedHarnessOutput(root: string, filePath: string): boolean {
+  const relative = path.relative(path.resolve(root), path.resolve(filePath)).split(path.sep).join("/");
+  if (!relative || relative.startsWith("..")) {
+    return false;
+  }
+  if (
+    relative === "AGENTS.md" ||
+    relative.endsWith("/AGENTS.md") ||
+    relative === ".rules" ||
+    relative === "opencode.json" ||
+    relative === "litellm-config.yaml" ||
+    relative === "llama-swap.yaml" ||
+    relative === "CONVENTIONS.md" ||
+    relative === ".aider.conf.yml" ||
+    relative === ".goosehints" ||
+    relative === ".codex/config.toml" ||
+    relative === ".zed/settings.json" ||
+    relative === ".amp/settings.json" ||
+    relative === ".cursor/mcp.json" ||
+    relative === ".windsurf/mcp_config.json" ||
+    relative === ".roo/mcp.json" ||
+    relative === ".continue/config.yaml" ||
+    relative === ".goose/config.yaml" ||
+    relative === ".config/opencode/AGENTS.md" ||
+    relative === ".config/opencode/opencode.json" ||
+    relative === ".config/zed/settings.json" ||
+    relative === ".config/amp/settings.json" ||
+    relative === ".config/goose/.goosehints"
+  ) {
+    return true;
+  }
+  return (
+    relative.startsWith(".opencode/") ||
+    relative.startsWith(".config/opencode/") ||
+    relative.startsWith(".cursor/") ||
+    relative.startsWith(".windsurf/") ||
+    relative.startsWith(".clinerules/") ||
+    relative.startsWith(".roo/") ||
+    relative.startsWith(".continue/") ||
+    relative.startsWith(".goose/") ||
+    relative.startsWith(".config/goose/") ||
+    relative.startsWith(".zed/") ||
+    relative.startsWith(".amp/") ||
+    relative.startsWith(".rigswap/generated/")
+  );
+}
+
 async function listedInState(root: string, relative: string): Promise<boolean> {
   for (const name of ["state.json", "manifest.json"]) {
     const filePath = path.join(root, STATE_DIR, name);

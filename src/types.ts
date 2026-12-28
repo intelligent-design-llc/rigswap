@@ -31,7 +31,9 @@ export type TargetId =
   | "windsurf"
   | "cline"
   | "continue"
-  | "goose";
+  | "goose"
+  | "zed"
+  | "amp";
 
 export type BackendId =
   | "llama-swap"

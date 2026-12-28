@@ -13,8 +13,9 @@ import {
   type HarnessSubagent,
 } from "../harness/manifest.js";
 import { MANAGED_END, MANAGED_START, STATE_DIR } from "../version.js";
+import { relocatePlanForGlobal } from "./global-paths.js";
 import { migratePlan } from "./migrate.js";
-import { planMigration } from "./plan.js";
+import { mergeExistingManagedMarkdown, planMigration } from "./plan.js";
 import { readSyncState, scanFromManifest, writeSyncState } from "./sync.js";
 import type { Workspace } from "./workspace.js";
 
@@ -69,8 +70,8 @@ export async function pullHarness(
     },
   });
   if (workspace.global) {
-    const { relocatePlanForGlobal } = await import("./global-paths.js");
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
+    plan = { ...plan, files: await mergeExistingManagedMarkdown(plan.files) };
   }
 
   const state = await readSyncState(workspace.root);
@@ -169,8 +170,8 @@ export async function pullHarness(
     endpoint: refreshed.resolved.backend.endpoint,
   });
   if (workspace.global) {
-    const { relocatePlanForGlobal } = await import("./global-paths.js");
     refreshedPlan = relocatePlanForGlobal(refreshedPlan, workspace.homeDir);
+    refreshedPlan = { ...refreshedPlan, files: await mergeExistingManagedMarkdown(refreshedPlan.files) };
   }
   const diskFiles = [];
   for (const file of refreshedPlan.files) {
@@ -191,7 +192,12 @@ export async function pullHarness(
 
 function applyTargetEdit(manifest: HarnessManifest, relativePath: string, content: string, changes: PullChange[]): void {
   const normalized = relativePath.replace(/\\/g, "/");
-  if (normalized.endsWith("AGENTS.md") || normalized.endsWith("CONVENTIONS.md") || normalized.endsWith(".goosehints")) {
+  if (
+    normalized.endsWith("AGENTS.md") ||
+    normalized.endsWith("CONVENTIONS.md") ||
+    normalized.endsWith(".goosehints") ||
+    normalized.endsWith(".rules")
+  ) {
     const extracted = extractManagedMarkdown(content);
     if (extracted.instructions && extracted.instructions !== manifest.instructions) {
       manifest.instructions = extracted.instructions;
@@ -287,9 +293,12 @@ function applyTargetEdit(manifest: HarnessManifest, relativePath: string, conten
 function extractManagedMarkdown(content: string): { instructions: string; rules: HarnessRule[] } {
   const stripped = stripManaged(content);
   const rulesIndex = stripped.search(/^## Rules\s*$/m);
-  const instructionPart = (rulesIndex === -1 ? stripped : stripped.slice(0, rulesIndex))
-    .replace(/^# (?:Project|User|Local|.+?) instructions\n+/, "")
-    .trim();
+  const instructionPart = normalizePulledMarkdown(
+    (rulesIndex === -1 ? stripped : stripped.slice(0, rulesIndex)).replace(
+      /^# (?:Project|User|Local|.+?) instructions\n+/,
+      "",
+    ),
+  );
   const rules: HarnessRule[] = [];
   if (rulesIndex !== -1) {
     const ruleBlock = stripped.slice(rulesIndex).replace(/^## Rules\s*/, "");
@@ -297,7 +306,7 @@ function extractManagedMarkdown(content: string): { instructions: string; rules:
     for (const section of sections) {
       const newline = section.indexOf("\n");
       const heading = (newline === -1 ? section : section.slice(0, newline)).trim();
-      const body = (newline === -1 ? "" : section.slice(newline + 1)).trim();
+      const body = normalizePulledMarkdown(newline === -1 ? "" : section.slice(newline + 1));
       const named = heading.match(/^(.*?)(?:\s+\((.+)\))?$/);
       rules.push({
         name: named?.[1]?.trim() || heading,
@@ -307,6 +316,14 @@ function extractManagedMarkdown(content: string): { instructions: string; rules:
     }
   }
   return { instructions: instructionPart, rules };
+}
+
+export function normalizePulledMarkdown(content: string): string {
+  return content
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function stripManaged(content: string): string {

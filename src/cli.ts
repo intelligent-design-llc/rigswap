@@ -11,9 +11,11 @@ import { migratePlan } from "./engine/migrate.js";
 import { parseBackend, parseFrom, parseOpenCodeVersionFlag, parsePreset, parseScope } from "./engine/options.js";
 import { planMigration } from "./engine/plan.js";
 import { formatPull, pullHarness } from "./engine/pull.js";
-import { rollbackMigration } from "./engine/rollback.js";
+import { rollbackAll, rollbackMigration } from "./engine/rollback.js";
 import { scanProject } from "./engine/scan.js";
 import { syncHarness } from "./engine/sync.js";
+import { startWatch, watchHarness } from "./engine/watch.js";
+import { syncWorktrees } from "./engine/worktree.js";
 import { verifyProject } from "./engine/verify.js";
 import { resolveWorkspace } from "./engine/workspace.js";
 import { readSchemaText, writeSchema } from "./schema.js";
@@ -40,6 +42,13 @@ interface SharedFlags {
   offline?: boolean;
   resolved?: boolean;
   out?: string;
+  all?: boolean;
+  removeManifest?: boolean;
+  pull?: boolean;
+  once?: boolean;
+  worktrees?: boolean;
+  debounce?: string;
+  worktree?: string;
 }
 
 export async function runCli(argv = process.argv): Promise<number> {
@@ -98,7 +107,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
-    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp")
     .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "llama-swap | ollama | vllm | litellm | openrouter | venice | custom", "llama-swap")
     .option("--preset <preset>", "opencode-litellm | codex-local | portable-all | open-source | open-source-all | cursor | aider | windsurf | cline | continue | goose", "portable-all")
@@ -131,7 +140,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
-    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp")
     .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "backend preset", "llama-swap")
     .option("--preset <preset>", "migration preset", "portable-all")
@@ -155,7 +164,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
-    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose")
+    .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp")
     .option("--targets <csv>", "alias for --target")
     .option("--backend <backend>", "backend preset", "llama-swap")
     .option("--preset <preset>", "migration preset", "portable-all")
@@ -227,14 +236,40 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--global", "operate on the user-level machine rig")
     .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("-y, --yes", "apply without prompting")
+    .option("--all", "roll back every recorded snapshot")
+    .option("--remove-manifest", "with --all, also remove rigswap.yaml and empty .rigswap state")
     .option("--json", "print JSON")
     .addHelpText(
       "after",
-      "\nRestores the latest snapshot (or [backup-id]), then removes that backup. If no snapshots remain, `.rigswap/` is pruned so the working tree is clean.\n",
+      "\nRestores the latest snapshot (or [backup-id]), then removes that backup. If no snapshots remain, `.rigswap/` is pruned so the working tree is clean. `--all` repeats that until no snapshots remain. `--all --remove-manifest` also deletes rigswap.yaml.\n",
     )
     .action(async (backupId: string | undefined, flags: SharedFlags & { path?: string }) => {
       const workspace = workspaceFrom(flags.path ?? ".", flags);
       const root = workspace.root;
+      if (flags.all) {
+        if (backupId) {
+          throw new UsageError("Use either [backup-id] or --all, not both.");
+        }
+        const result = await rollbackAll(root, {
+          removeManifest: Boolean(flags.removeManifest),
+          manifestPath: workspace.manifestPath,
+        });
+        if (flags.json) {
+          process.stdout.write(jsonDump(result));
+        } else {
+          process.stdout.write(`Rolled back ${result.backups.length} snapshot(s).\n`);
+          for (const backup of result.backups) {
+            process.stdout.write(`  ${backup.backupId}\n`);
+          }
+          if (result.removedManifest) {
+            process.stdout.write(`Removed ${workspace.manifestLabel}.\n`);
+          }
+        }
+        return;
+      }
+      if (flags.removeManifest) {
+        throw new UsageError("--remove-manifest requires --all.");
+      }
       const looksLikePath = backupId !== undefined && (backupId.includes("/") || backupId.includes("\\") || backupId === ".");
       const result = await rollbackMigration(
         looksLikePath ? backupId : root,
@@ -302,11 +337,28 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--global", "operate on the user-level machine rig")
     .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--offline", "resolve extends from local files and cache only")
+    .option("--worktrees", "sync the canonical harness into every git worktree")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags & { plan?: boolean }) => {
       const dryRun = Boolean(flags.dryRun || flags.plan);
       if (!dryRun && !flags.yes) {
         throw new UsageError("Refusing to sync without --yes, --dry-run, or --plan.");
+      }
+      if (flags.worktrees) {
+        const result = await syncWorktrees(targetPath, {
+          dryRun,
+          ...(flags.home ? { homeDir: flags.home } : {}),
+          offline: Boolean(flags.offline),
+        });
+        if (flags.json) {
+          process.stdout.write(jsonDump(result));
+        } else {
+          process.stdout.write(`Synced ${result.worktrees.length} worktree(s).\n`);
+          for (const item of result.worktrees) {
+            process.stdout.write(`  ${item.path}: ${item.result.written.length} file(s)\n`);
+          }
+        }
+        return;
       }
       const result = await syncHarness(targetPath, {
         dryRun,
@@ -435,6 +487,88 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write(formatPull(result));
       }
       process.exitCode = result.conflicts.length > 0 ? 1 : 0;
+    });
+
+  program
+    .command("watch")
+    .argument("[path]", "project path", ".")
+    .option("--yes", "apply without prompting")
+    .option("--pull", "also watch managed AGENTS.md and pull edits before syncing")
+    .option("--once", "sync once and exit")
+    .option("--debounce <ms>", "debounce filesystem events", "300")
+    .option("--scope <scope>", "repo | project | global | user | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
+    .option("--offline", "resolve extends from local files and cache only")
+    .action(async (targetPath: string, flags: SharedFlags) => {
+      if (!flags.yes && !flags.once) {
+        throw new UsageError("Refusing to watch without --yes or --once.");
+      }
+      const debounceMs = Number.parseInt(flags.debounce ?? "300", 10);
+      const workspace = workspaceFrom(targetPath, flags);
+      if (flags.once) {
+        await watchHarness(targetPath, {
+          workspace,
+          once: true,
+          pull: Boolean(flags.pull),
+          offline: Boolean(flags.offline),
+          debounceMs: Number.isFinite(debounceMs) ? debounceMs : 300,
+        });
+        return;
+      }
+      const controller = new AbortController();
+      const handle = startWatch(targetPath, {
+        workspace,
+        pull: Boolean(flags.pull),
+        offline: Boolean(flags.offline),
+        debounceMs: Number.isFinite(debounceMs) ? debounceMs : 300,
+        signal: controller.signal,
+      });
+      const shutdown = () => {
+        controller.abort();
+        void handle.stop();
+      };
+      process.on("SIGINT", shutdown);
+      process.on("SIGTERM", shutdown);
+      try {
+        await handle.done;
+      } finally {
+        process.off("SIGINT", shutdown);
+        process.off("SIGTERM", shutdown);
+      }
+    });
+
+  program
+    .command("worktree")
+    .argument("[action]", "sync", "sync")
+    .argument("[path]", "project path or named worktree", ".")
+    .option("--yes", "apply without prompting")
+    .option("--dry-run", "preview writes without changing disk")
+    .option("--worktree <path>", "sync only this worktree path or folder name")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
+    .option("--offline", "resolve extends from local files and cache only")
+    .option("--json", "print JSON")
+    .action(async (action: string, targetPath: string, flags: SharedFlags) => {
+      if (action !== "sync") {
+        throw new UsageError("Unknown worktree action. Use `rigswap worktree sync`.");
+      }
+      if (!flags.dryRun && !flags.yes) {
+        throw new UsageError("Refusing to sync worktrees without --yes or --dry-run.");
+      }
+      const result = await syncWorktrees(targetPath, {
+        dryRun: Boolean(flags.dryRun),
+        ...(flags.home ? { homeDir: flags.home } : {}),
+        offline: Boolean(flags.offline),
+        ...(flags.worktree ? { only: flags.worktree } : {}),
+      });
+      if (flags.json) {
+        process.stdout.write(jsonDump(result));
+      } else {
+        process.stdout.write(`Synced ${result.worktrees.length} worktree(s).\n`);
+        for (const item of result.worktrees) {
+          process.stdout.write(`  ${item.path}: ${item.result.written.length} file(s)\n`);
+        }
+      }
     });
 
   program
