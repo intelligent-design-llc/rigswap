@@ -93,6 +93,9 @@ export interface HarnessHook {
     url?: string;
     prompt?: string;
     timeout?: number;
+    headers?: Record<string, string>;
+    allowedEnvVars?: string[];
+    model?: string;
   }>;
 }
 
@@ -279,6 +282,11 @@ export function irFromManifest(
         ...(handler.url ? { url: handler.url } : {}),
         ...(handler.prompt ? { prompt: handler.prompt } : {}),
         ...(handler.timeout !== undefined ? { timeout: handler.timeout } : {}),
+        ...(handler.headers && Object.keys(handler.headers).length > 0 ? { headers: handler.headers } : {}),
+        ...(handler.allowedEnvVars && handler.allowedEnvVars.length > 0
+          ? { allowedEnvVars: handler.allowedEnvVars }
+          : {}),
+        ...(handler.model ? { model: handler.model } : {}),
       })),
       ...(hook.matcher ? { matcher: hook.matcher } : {}),
     })),
@@ -415,6 +423,17 @@ function hookFromGroup(hook: HookGroup): HarnessHook {
       if (handler.url) item.url = handler.url;
       if (handler.prompt) item.prompt = handler.prompt;
       if (handler.timeout !== undefined) item.timeout = handler.timeout;
+      if (handler.headers && Object.keys(handler.headers).length > 0) {
+        const headers: Record<string, string> = {};
+        for (const [key, value] of Object.entries(handler.headers)) {
+          headers[key] = sanitizeSecret("hook", key, value);
+        }
+        item.headers = headers;
+      }
+      if (handler.allowedEnvVars && handler.allowedEnvVars.length > 0) {
+        item.allowedEnvVars = [...handler.allowedEnvVars];
+      }
+      if (handler.model) item.model = handler.model;
       return item;
     }),
   };
@@ -483,6 +502,12 @@ function parseHook(value: unknown): HarnessHook {
       if (url) parsed.url = url;
       if (prompt) parsed.prompt = prompt;
       if (typeof item.timeout === "number") parsed.timeout = item.timeout;
+      const headers = asStringRecord(item.headers);
+      if (Object.keys(headers).length > 0) parsed.headers = headers;
+      const allowedEnvVars = asStringArray(item.allowedEnvVars);
+      if (allowedEnvVars.length > 0) parsed.allowedEnvVars = allowedEnvVars;
+      const model = asString(item.model);
+      if (model) parsed.model = model;
       return parsed;
     }),
   };

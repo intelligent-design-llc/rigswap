@@ -14,6 +14,12 @@ const SECRET_KEY_PATTERN =
 const ENV_REF_PATTERN =
   /^(?:\$\{[A-Z0-9_]+\}|\{env:[A-Z0-9_]+\}|os\.environ\/[A-Z0-9_]+|\$[A-Z0-9_]+)$/i;
 
+const ENV_VAR_NAME_PATTERN = /^[A-Z_][A-Z0-9_]*$/;
+
+const ENV_VAR_NAME_KEYS = new Set(["bearer_token_env_var", "bearerTokenEnvVar"]);
+
+const ENV_HTTP_HEADER_CONTAINERS = new Set(["env_http_headers", "envHttpHeaders"]);
+
 export interface SecretHit {
   path: string;
   key?: string;
@@ -92,6 +98,9 @@ export function findSecretsInObject(
   const hits: SecretHit[] = [];
   if (typeof value === "string") {
     const key = keyPath.split(".").pop() ?? "";
+    if (isCodexEnvVarNameField(keyPath, key) && isPlainEnvVarName(value) && !looksLikeSecretValue(value)) {
+      return hits;
+    }
     if ((looksLikeSecretKey(key) && value && !isEnvReference(value)) || looksLikeSecretValue(value)) {
       hits.push({
         path: filePath,
@@ -115,6 +124,19 @@ export function findSecretsInObject(
     }
   }
   return hits;
+}
+
+export function isPlainEnvVarName(value: string): boolean {
+  return ENV_VAR_NAME_PATTERN.test(value.trim());
+}
+
+function isCodexEnvVarNameField(keyPath: string, key: string): boolean {
+  if (ENV_VAR_NAME_KEYS.has(key)) {
+    return true;
+  }
+  return keyPath
+    .split(".")
+    .some((part) => ENV_HTTP_HEADER_CONTAINERS.has(part.replace(/\[\d+\]$/, "")));
 }
 
 export function envVarNameFromRef(value: string): string | undefined {
