@@ -233,7 +233,7 @@ export function resolveNpmRef(
   assertSafeNpmPackageName(packageName);
   const safeSubpath = assertSafeNpmSubpath(subpath);
   const packageRoot = path.join(root, "node_modules", ...packageName.split("/"));
-  const location = path.resolve(packageRoot, ...safeSubpath.split("/"));
+  const location = path.join(packageRoot, ...safeSubpath.split("/"));
   assertPathInsideRoot(packageRoot, location, `npm subpath ${safeSubpath}`);
   const fetchUrl = `https://unpkg.com/${packageName}/${safeSubpath}`;
   return { kind: "npm-file", location, fetchUrl };
