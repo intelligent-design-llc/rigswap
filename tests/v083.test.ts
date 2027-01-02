@@ -75,7 +75,8 @@ describe("v0.8.3 QA repros", () => {
       mcp?: Record<string, unknown>;
     };
     expect(config.theme).toBe("tokyonight");
-    expect(config.mcp?.user_server).toBeTruthy();
+    const servers = (config.mcp?.servers ?? config.mcp) as Record<string, unknown> | undefined;
+    expect(servers?.user_server).toBeTruthy();
   });
 
   it("3. keeps the Cursor command name in AGENTS.md", async () => {
@@ -322,8 +323,8 @@ describe("v0.8.3 QA repros", () => {
     expect(rolled.code, rolled.stderr || rolled.stdout).toBe(0);
   });
 
-  it("reports version 0.8.3", () => {
-    expect(VERSION).toBe("0.8.3");
+  it("reports version 0.8.4", () => {
+    expect(VERSION).toBe("0.8.4");
   });
 });
 

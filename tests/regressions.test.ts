@@ -72,7 +72,7 @@ describe("P0 install packaging", () => {
       bin: Record<string, string>;
       version: string;
     };
-    expect(pkg.version).toBe("0.8.3");
+    expect(pkg.version).toBe("0.8.4");
     expect(pkg.bin.rigswap).toBe("./dist/cli.js");
     expect(pkg.scripts.prepare).toMatch(/build/);
     expect(pkg.scripts.prepublishOnly).toMatch(/build/);

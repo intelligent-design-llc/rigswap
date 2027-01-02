@@ -1,7 +1,7 @@
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { parseFrontmatter } from "../frontmatter.js";
-import { pathExists, readTextIfExists, sha256, writeText } from "../fsutil.js";
+import { pathExists, readBytesIfExists, readTextIfExists, sha256, writeText } from "../fsutil.js";
 import { loadHarness } from "../harness/load.js";
 import {
   stringifyManifest,
@@ -179,6 +179,7 @@ export async function pullHarness(
     diskFiles.push({ path: file.path, content });
   }
   await writeSyncState(workspace.root, stringifyManifest(next), diskFiles);
+  await refreshGeneratedHashes(workspace.root, diskFiles);
 
   return {
     dryRun: false,
@@ -294,7 +295,7 @@ function extractManagedMarkdown(content: string): { instructions: string; rules:
   const stripped = stripManaged(content);
   const rulesIndex = stripped.search(/^## Rules\s*$/m);
   const instructionPart = normalizePulledMarkdown(
-    (rulesIndex === -1 ? stripped : stripped.slice(0, rulesIndex)).replace(
+    stripGeneratedGuidance(rulesIndex === -1 ? stripped : stripped.slice(0, rulesIndex)).replace(
       /^# (?:Project|User|Local|.+?) instructions\n+/,
       "",
     ),
@@ -324,6 +325,10 @@ export function normalizePulledMarkdown(content: string): string {
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+function stripGeneratedGuidance(content: string): string {
+  return content.replace(/\n## (?:Permissions|Subagents|Commands)\n[\s\S]*?(?=\n## |\n*$)/g, "\n");
 }
 
 function stripManaged(content: string): string {
@@ -402,6 +407,27 @@ function matchesFrom(filePath: string, target: string, from: string): boolean {
 
 function cloneManifest(manifest: HarnessManifest): HarnessManifest {
   return JSON.parse(JSON.stringify(manifest)) as HarnessManifest;
+}
+
+async function refreshGeneratedHashes(
+  root: string,
+  files: Array<{ path: string; content: string }>,
+): Promise<void> {
+  const manifestPath = path.join(root, STATE_DIR, "manifest.json");
+  const text = await readTextIfExists(manifestPath);
+  if (!text) {
+    return;
+  }
+  const parsed = JSON.parse(text) as { files?: Record<string, string>; version?: string; updatedAt?: string; lastBackupId?: string };
+  const nextFiles = { ...(parsed.files ?? {}) };
+  for (const file of files) {
+    const absolute = path.isAbsolute(file.path) ? file.path : path.join(root, file.path);
+    const bytes = await readBytesIfExists(absolute);
+    if (bytes) {
+      nextFiles[file.path] = sha256(bytes);
+    }
+  }
+  await writeText(manifestPath, `${JSON.stringify({ ...parsed, files: nextFiles, updatedAt: new Date().toISOString() }, null, 2)}\n`);
 }
 
 export function formatPull(result: PullResult): string {

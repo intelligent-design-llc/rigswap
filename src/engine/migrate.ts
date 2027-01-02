@@ -5,8 +5,12 @@ import {
   missingAncestors,
   normalizeText,
   pathExists,
+  plannedFileBytes,
+  readBytesIfExists,
   readTextIfExists,
   sha256,
+  writeBytes,
+  writePlannedFile,
   writeText,
 } from "../fsutil.js";
 import { assertPathInsideRoot, assertRealPathInsideRoot, isPathInsideRoot } from "../pathsafety.js";
@@ -25,7 +29,7 @@ export interface MigrateResult {
 
 export async function migratePlan(
   plan: MigrationPlan,
-  options: { dryRun: boolean; skipGitignore?: boolean },
+  options: { dryRun: boolean; skipGitignore?: boolean; force?: boolean },
 ): Promise<MigrateResult> {
   await assertPlanContained(plan);
   const diffs = await diffPlan(plan);
@@ -73,9 +77,18 @@ export async function migratePlan(
     if (plan.protectedPaths && (await targetCollidesWithProtected(absolutePath, plan.protectedPaths))) {
       continue;
     }
-    const current = await readTextIfExists(absolutePath);
-    if (current === file.content) {
+    const currentBytes = await readBytesIfExists(absolutePath);
+    const nextBytes = plannedFileBytes(file);
+    if (currentBytes && currentBytes.equals(nextBytes)) {
       continue;
+    }
+    if (!options.force && currentBytes) {
+      const recorded = await recordedGeneratedHash(plan.root, file.path);
+      if (recorded && sha256(currentBytes) !== recorded && sha256(nextBytes) !== sha256(currentBytes)) {
+        throw new Error(
+          `Refusing to overwrite ${file.path} because it was edited after the last rigswap write. Re-run with --force to discard those edits.`,
+        );
+      }
     }
     const ancestorRoot = ancestorRootFor(plan, absolutePath);
     for (const dir of await missingAncestors(ancestorRoot, absolutePath)) {
@@ -83,17 +96,17 @@ export async function migratePlan(
     }
     const record: BackupManifest["files"][number] = {
       path: file.path,
-      existed: current !== undefined,
-      generatedHash: sha256(normalizeText(file.content)),
+      existed: currentBytes !== undefined,
+      generatedHash: sha256(nextBytes),
     };
-    if (current !== undefined) {
+    if (currentBytes) {
       const backupPath = path.join("files", backupKey(file.path));
       const backupAbsolute = assertPathInsideRoot(backupRoot, path.join(backupRoot, backupPath), `backup path ${file.path}`);
       record.backupPath = backupPath;
-      await writeText(backupAbsolute, current);
+      await writeBytes(backupAbsolute, currentBytes);
     }
     manifest.files.push(record);
-    await writeText(absolutePath, file.content, file.mode);
+    await writePlannedFile(absolutePath, file, file.mode);
     written.push(file.path);
   }
 
@@ -117,7 +130,7 @@ export async function migratePlan(
 async function writeRunManifest(plan: MigrationPlan, backupId: string): Promise<void> {
   const files: Record<string, string> = {};
   for (const file of plan.files) {
-    files[file.path] = sha256(normalizeText(file.content));
+    files[file.path] = sha256(plannedFileBytes(file));
   }
   const manifest: RunManifest = {
     version: VERSION,
@@ -237,4 +250,17 @@ function relativeCreatedDir(plan: MigrationPlan, ancestorRoot: string, dir: stri
 
 function backupKey(filePath: string): string {
   return filePath.replace(/^~[\\/]/, "home/").split(path.sep).join("/");
+}
+
+async function recordedGeneratedHash(root: string, filePath: string): Promise<string | undefined> {
+  const text = await readTextIfExists(path.join(root, ".rigswap", "manifest.json"));
+  if (!text) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(text) as { files?: Record<string, string> };
+    return parsed.files?.[filePath];
+  } catch {
+    return undefined;
+  }
 }

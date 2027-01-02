@@ -134,7 +134,9 @@
         "name": { "$ref": "#/$defs/pathSegment" },
         "dirName": { "$ref": "#/$defs/pathSegment" },
         "description": { "type": "string" },
-        "body": { "type": "string" }
+        "body": { "type": "string" },
+        "assets": { "type": "array", "items": { "type": "string" } },
+        "sourceDir": { "type": "string" }
       }
     },
     "command": {
@@ -169,7 +171,8 @@
         "args": { "type": "array", "items": { "type": "string" } },
         "env": { "type": "object", "additionalProperties": { "type": "string" } },
         "url": { "type": "string" },
-        "headers": { "type": "object", "additionalProperties": { "type": "string" } }
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+        "disabled": { "type": "boolean" }
       }
     },
     "hook": {

@@ -1,5 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
-import { normalizeText } from "../fsutil.js";
+import { stat } from "node:fs/promises";
+import { readSkillAsset } from "../fsutil.js";
 import path from "node:path";
 import { stringifyFrontmatter } from "../frontmatter.js";
 import {
@@ -23,7 +23,6 @@ import {
 } from "../mcp.js";
 import { assertSafeEmittedName, assertSafeRelativeAssetPath } from "../pathsafety.js";
 import { hookPluginHasPartialEvents, renderClaudeHooksPlugin } from "./hooks-plugin.js";
-import { mergeJsonSettingsFile } from "./json-settings.js";
 
 export interface OpenCodeEmission {
   files: PlannedFile[];
@@ -39,14 +38,20 @@ export async function emitOpenCode(
   const items: PlanItem[] = [];
 
   const projectIr =
-    ir.scope === "all" ? { ...ir, mcpServers: ir.mcpServers.filter((server) => server.source.scope !== "global") } : ir;
+    ir.scope === "all"
+      ? {
+          ...ir,
+          mcpServers: ir.mcpServers.filter((server) => server.source.scope !== "global"),
+          permissions: ir.repoPermissions ?? ir.permissions,
+        }
+      : ir;
   const config = buildOpenCodeConfig(projectIr, backend, version);
   const projectConfigPath = path.join(ir.root, "opencode.json");
   files.push(
     file(
       ir.root,
       "opencode.json",
-      await mergeJsonSettingsFile(projectConfigPath, config),
+      `${JSON.stringify(config, null, 2)}\n`,
       "partial",
       ".mcp.json + settings",
       `OpenCode ${version} project config`,
@@ -54,12 +59,16 @@ export async function emitOpenCode(
   );
   const globalServers = ir.scope === "all" ? ir.mcpServers.filter((server) => server.source.scope === "global") : [];
   if (ir.scope === "all" && (globalServers.length > 0 || ir.instructions.some((doc) => doc.source.scope === "global"))) {
-    const globalConfig = buildOpenCodeConfig({ ...ir, mcpServers: globalServers, permissions: { allow: [], ask: [], deny: [] } }, backend, version);
+    const globalConfig = buildOpenCodeConfig(
+      { ...ir, mcpServers: globalServers, permissions: ir.globalPermissions ?? { allow: [], ask: [], deny: [] } },
+      backend,
+      version,
+    );
     const globalPath = path.join(ir.homeDir, ".config", "opencode", "opencode.json");
     files.push({
       path: "~/.config/opencode/opencode.json",
       absolutePath: globalPath,
-      content: await mergeJsonSettingsFile(globalPath, globalConfig),
+      content: `${JSON.stringify(globalConfig, null, 2)}\n`,
       encoding: "utf8",
       fidelity: "partial",
       source: "~/.claude.json",
@@ -74,7 +83,7 @@ export async function emitOpenCode(
     });
   }
   items.push({
-    source: ".mcp.json / .claude/settings.json",
+    source: "MCP and permission sources",
     destination: "opencode.json",
     fidelity: "partial",
     notes: `MCP servers, permissions, and LiteLLM provider wiring for OpenCode ${version}.`,
@@ -128,12 +137,12 @@ export async function emitOpenCode(
     });
     for (const asset of skill.assets) {
       const from = path.join(path.dirname(skill.source.path), asset);
-      const content = normalizeText(await readFile(from, "utf8").catch(() => ""));
+      const assetFile = await readSkillAsset(from).catch(() => ({ encoding: "utf8" as const, content: "" }));
       const mode = await stat(from)
         .then((info) => info.mode & 0o777)
         .catch(() => undefined);
       const assetDest = skillDestination(ir, skill.source.scope, skill.dirName, asset);
-      files.push(plannedAsset(ir, assetDest, content, "exact", from, "Skill asset", mode));
+      files.push(plannedAsset(ir, assetDest, assetFile.content, "exact", from, "Skill asset", mode, assetFile.encoding));
     }
   }
 
@@ -280,6 +289,7 @@ function buildMcpServers(ir: ProjectIR): Record<string, unknown> {
         command,
         ...(Object.keys(environment).length > 0 ? { environment } : {}),
         ...(server.cwd ? { cwd: server.cwd } : {}),
+        ...(server.disabled ? { disabled: true } : {}),
       };
     } else {
       const headers = mapMcpHeaders(server, "opencode");
@@ -294,6 +304,7 @@ function buildMcpServers(ir: ProjectIR): Record<string, unknown> {
           : {}),
         ...(Object.keys(headers).length > 0 ? { headers } : {}),
         ...(oauth ? { oauth } : hasAuthHeader ? { oauth: false } : {}),
+        ...(server.disabled ? { disabled: true } : {}),
       };
     }
   }
@@ -361,12 +372,13 @@ function plannedAsset(
   source: string,
   reason: string,
   mode?: number,
+  encoding: PlannedFile["encoding"] = "utf8",
 ): PlannedFile {
   return {
     path: dest.path,
     absolutePath: dest.absolutePath,
     content,
-    encoding: "utf8",
+    encoding,
     fidelity,
     source,
     target: "opencode",

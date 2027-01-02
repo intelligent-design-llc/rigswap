@@ -25,27 +25,28 @@ export function emitCursor(ir: ProjectIR): CursorEmission {
   );
   if (rootInstructions.length > 0) {
     const body = rootInstructions.map((doc) => doc.content.trimEnd()).join("\n\n");
+    const sourceLabel = rootInstructions[0]?.relativePath ?? "project instructions";
     files.push(
       planned(
         ir,
         ".cursor/rules/project.mdc",
         stringifyFrontmatter(
           {
-            description: "Project instructions migrated from CLAUDE.md",
+            description: `Project instructions migrated from ${sourceLabel}`,
             alwaysApply: true,
           },
           body,
         ),
         "exact",
-        "CLAUDE.md",
+        sourceLabel,
         "Cursor always-on project rule",
       ),
     );
     items.push({
-      source: "CLAUDE.md",
+      source: sourceLabel,
       destination: ".cursor/rules/project.mdc",
       fidelity: "exact",
-      notes: "Root CLAUDE.md becomes an always-applied Cursor project rule.",
+      notes: `Root ${sourceLabel} becomes an always-applied Cursor project rule.`,
     });
   }
 

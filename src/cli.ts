@@ -18,6 +18,7 @@ import { syncHarness } from "./engine/sync.js";
 import { startWatch, watchHarness } from "./engine/watch.js";
 import { syncWorktrees } from "./engine/worktree.js";
 import { verifyProject } from "./engine/verify.js";
+import { isDirectory } from "./fsutil.js";
 import { resolveWorkspace } from "./engine/workspace.js";
 import { readSchemaText, writeSchema } from "./schema.js";
 import { formatDiffs, formatFindings, formatPlan, formatScan, jsonDump } from "./report.js";
@@ -187,6 +188,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--dry-run", "preview writes without changing disk")
     .option("--yes", "apply without prompting")
     .option("--rewrite-tools", "rewrite harness-specific tool names in generated target files")
+    .option("--force", "overwrite generated files that were edited after the last write")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       if (!flags.dryRun && !flags.yes) {
@@ -197,6 +199,7 @@ export async function runCli(argv = process.argv): Promise<number> {
       const result = await migratePlan(plan, {
         dryRun: Boolean(flags.dryRun),
         skipGitignore: Boolean(flags.global) || parseScope(flags.scope) === "global",
+        force: Boolean(flags.force),
       });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
@@ -228,6 +231,9 @@ export async function runCli(argv = process.argv): Promise<number> {
           process.stdout.write("Next: run `rigswap verify`.\n");
         }
         writeLiteLLMHint(plan);
+      }
+      if (!flags.json && plan.findings.length > 0) {
+        process.stdout.write(formatFindings(plan.findings));
       }
       writeRewriteWarnings(plan, Boolean(flags.rewriteTools), Boolean(flags.json));
     });
@@ -377,6 +383,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--offline", "resolve extends from local files and cache only")
     .option("--worktrees", "sync the canonical harness into every git worktree")
     .option("--rewrite-tools", "rewrite harness-specific tool names in generated target files")
+    .option("--force", "overwrite generated files that were edited after the last write")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags & { plan?: boolean }) => {
       const dryRun = Boolean(flags.dryRun || flags.plan);
@@ -404,6 +411,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         workspace: workspaceFrom(targetPath, flags),
         offline: Boolean(flags.offline),
         rewriteTools: Boolean(flags.rewriteTools),
+        force: Boolean(flags.force),
       });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
@@ -681,7 +689,9 @@ async function planFromFlags(targetPath: string, flags: SharedFlags) {
   const workspace = workspaceFrom(targetPath, flags);
   const scope = workspace.global ? "global" : parseScope(flags.scope);
   const scanRoot = workspace.global ? workspace.homeDir : targetPath;
+  await assertProjectDirectory(scanRoot);
   const scan = await scanProject(scanRoot, scope, workspace.homeDir, parseFrom(flags.from));
+  refuseMalformedSources(scan.findings);
   let plan = await planMigration(scan, planOptions(flags));
   if (workspace.global || scope === "global") {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
@@ -752,6 +762,19 @@ function writeRewriteWarnings(
   process.stdout.write("Tool-name rewrites left unchanged where no natural phrasing was safe:\n");
   for (const finding of leftover) {
     process.stdout.write(`  ${finding.path}${finding.line ? `:${finding.line}` : ""}: ${finding.message}\n`);
+  }
+}
+
+async function assertProjectDirectory(targetPath: string): Promise<void> {
+  if (!(await isDirectory(path.resolve(targetPath)))) {
+    throw new Error(`Project directory does not exist: ${path.resolve(targetPath)}`);
+  }
+}
+
+function refuseMalformedSources(findings: Array<{ id: string; severity: string; path: string; message: string }>): void {
+  const errors = findings.filter((finding) => finding.severity === "error" && (finding.id === "invalid-json" || finding.id === "invalid-toml"));
+  if (errors.length > 0) {
+    throw new Error(errors.map((finding) => `${finding.path}: ${finding.message}`).join("\n"));
   }
 }
 

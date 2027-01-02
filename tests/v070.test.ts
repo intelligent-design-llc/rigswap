@@ -132,7 +132,7 @@ describe("v0.7.0 rollback --all and pull blank lines", () => {
     await pullHarness(resolveWorkspace(root, { home: homeDir }), { yes: true });
     const yaml = await readFile(path.join(root, "rigswap.yaml"), "utf8");
     expect(yaml).not.toMatch(/Hello world\.\n(?:\s*\n){3,}/);
-    await syncHarness(root, { homeDir });
+    await syncHarness(root, { homeDir, force: true });
     const again = await readFile(agentsPath, "utf8");
     await writeFile(agentsPath, again.replace("Hello world.\n", "Hello pulled.\n\n\n"));
     await pullHarness(resolveWorkspace(root, { home: homeDir }), { yes: true });

@@ -25,30 +25,31 @@ export function emitWindsurf(ir: ProjectIR): WindsurfEmission {
   );
   if (rootInstructions.length > 0) {
     const body = rootInstructions.map((doc) => doc.content.trimEnd()).join("\n\n");
+    const sourceLabel = rootInstructions[0]?.relativePath ?? "project instructions";
     files.push(
       planned(
         ir,
         ".windsurf/rules/project.md",
         stringifyFrontmatter(
           {
-            description: "Project instructions migrated from CLAUDE.md",
+            description: `Project instructions migrated from ${sourceLabel}`,
             trigger: "always_on",
           },
           body,
         ),
         body.length > WINDSURF_RULE_CHAR_LIMIT ? "partial" : "exact",
-        "CLAUDE.md",
+        sourceLabel,
         "Windsurf always-on rule",
       ),
     );
     items.push({
-      source: "CLAUDE.md",
+      source: sourceLabel,
       destination: ".windsurf/rules/project.md",
       fidelity: body.length > WINDSURF_RULE_CHAR_LIMIT ? "partial" : "exact",
       notes:
         body.length > WINDSURF_RULE_CHAR_LIMIT
           ? `Rule exceeds Windsurf's ${WINDSURF_RULE_CHAR_LIMIT} character limit and needs splitting.`
-          : "Root CLAUDE.md becomes an always-on Windsurf rule.",
+          : `Root ${sourceLabel} becomes an always-on Windsurf rule.`,
     });
   }
 

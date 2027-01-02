@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.4
+
+- Map Claude `Bash(...:*)` deny and ask rules to Codex execpolicy prefixes that match real commands, and name rules Codex cannot enforce.
+- Merge existing OpenCode permissions, MCP servers, and Codex `config.toml` keys instead of replacing them, and normalize mixed V1/V2 OpenCode keys to the detected version.
+- Copy binary skill assets as bytes on migrate and sync, and keep BOM/LF normalization for text only.
+- Refuse `migrate` and `init` when source JSON or TOML is malformed, and refuse to overwrite malformed existing target config.
+- Make refused `rollback --all` leave files unchanged, and refuse to overwrite generated files edited after the last write unless `--force` is passed.
+- Carry Codex subagents and exec rules, Cursor `.cursor/cli.json` permissions, and disabled MCP servers into targets or report them.
+- Write `--scope all` global deny rules to user-level Codex and OpenCode files.
+- Keep pull from duplicating generated Permissions and Subagents sections, skip lint noise on generated permission metadata, and fix remaining rewrite phrasing.
+- Report missing project directories clearly and attribute generated files to the actual source harness.
+
 ## 0.8.3
 
 - Map Claude deny/ask/allow rules and subagents onto Codex sandbox, permission profiles, execpolicy rules, custom agents, and AGENTS.md guidance, and report the mapping as partial.

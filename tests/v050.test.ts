@@ -157,7 +157,7 @@ describe("v0.5.0 init sync drift rollback", () => {
     expect(reasoningIndex).toBeGreaterThan(-1);
     expect(opusIndex).toBeGreaterThan(reasoningIndex);
     await writeFile(path.join(root, "AGENTS.md"), "edited once\n");
-    await syncHarness(root, { homeDir: path.join(root, "missing-home") });
+    await syncHarness(root, { homeDir: path.join(root, "missing-home"), force: true });
 
     const tracked = [
       ".clinerules/00-project.md",
@@ -188,7 +188,7 @@ describe("v0.5.0 init sync drift rollback", () => {
     await initHarness(root, { preset: "open-source", homeDir: path.join(root, "missing-home") });
     const first = await syncHarness(root, { homeDir: path.join(root, "missing-home") });
     await writeFile(path.join(root, "AGENTS.md"), "second snapshot\n");
-    const second = await syncHarness(root, { homeDir: path.join(root, "missing-home") });
+    const second = await syncHarness(root, { homeDir: path.join(root, "missing-home"), force: true });
     expect(first.backupId).toBeTruthy();
     expect(second.backupId).toBeTruthy();
     expect(second.backupId).not.toBe(first.backupId);

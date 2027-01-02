@@ -102,6 +102,9 @@ export function parseGenericMcpServer(
   if (cwd) server.cwd = cwd;
   if (raw.oauth !== undefined) server.oauth = raw.oauth;
   if (raw.auth !== undefined && server.oauth === undefined) server.oauth = raw.auth;
+  if (raw.disabled === true || raw.enabled === false) {
+    server.disabled = true;
+  }
   return server;
 }
 

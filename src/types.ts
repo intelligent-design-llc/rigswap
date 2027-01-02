@@ -151,6 +151,7 @@ export interface McpServer {
   cwd?: string;
   oauth?: unknown;
   raw: Record<string, unknown>;
+  disabled?: boolean;
 }
 
 export interface PermissionSet {
@@ -209,6 +210,8 @@ export interface ProjectIR {
   agents: AgentDoc[];
   mcpServers: McpServer[];
   permissions: PermissionSet;
+  repoPermissions?: PermissionSet;
+  globalPermissions?: PermissionSet;
   hooks: HookGroup[];
   model?: ModelRef;
   env: Record<string, string>;
@@ -232,7 +235,7 @@ export interface PlannedFile {
   path: string;
   absolutePath: string;
   content: string;
-  encoding: "utf8";
+  encoding: "utf8" | "binary";
   fidelity: Fidelity;
   source: string;
   target: TargetId | "state";

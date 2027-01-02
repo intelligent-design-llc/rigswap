@@ -58,6 +58,8 @@ export async function parseClaudeProject(options: ParseOptions): Promise<Project
     agents: [],
     mcpServers: [],
     permissions: { allow: [], ask: [], deny: [] },
+    repoPermissions: { allow: [], ask: [], deny: [] },
+    globalPermissions: { allow: [], ask: [], deny: [] },
     hooks: [],
     env: {},
     artifacts: [],
@@ -304,9 +306,16 @@ async function collectSettings(
 
   if (settings.permissions && typeof settings.permissions === "object") {
     const permissions = settings.permissions as Record<string, unknown>;
-    ir.permissions.allow.push(...asStringArray(permissions.allow));
-    ir.permissions.ask.push(...asStringArray(permissions.ask));
-    ir.permissions.deny.push(...asStringArray(permissions.deny));
+    const allow = asStringArray(permissions.allow);
+    const ask = asStringArray(permissions.ask);
+    const deny = asStringArray(permissions.deny);
+    ir.permissions.allow.push(...allow);
+    ir.permissions.ask.push(...ask);
+    ir.permissions.deny.push(...deny);
+    const scoped = scope === "global" ? (ir.globalPermissions ??= { allow: [], ask: [], deny: [] }) : (ir.repoPermissions ??= { allow: [], ask: [], deny: [] });
+    scoped.allow.push(...allow);
+    scoped.ask.push(...ask);
+    scoped.deny.push(...deny);
     const defaultMode = asString(permissions.defaultMode);
     if (defaultMode) {
       ir.permissions.defaultMode = defaultMode;

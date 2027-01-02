@@ -177,6 +177,9 @@ async function verifyGeneratedToolNames(
     }
     const grouped = new Map<string, { line: number; tool: string; targets: string[] }>();
     for (const hit of findToolNameHits(text, DEFAULT_TOOL_LINT_TARGETS)) {
+      if (isGeneratedGuidanceLine(text, hit.line)) {
+        continue;
+      }
       const key = `${hit.line}:${hit.tool}`;
       const current = grouped.get(key) ?? { line: hit.line, tool: hit.tool, targets: [] };
       if (!current.targets.includes(hit.target)) {
@@ -198,6 +201,19 @@ async function verifyGeneratedToolNames(
     }
   }
   return findings;
+}
+
+function isGeneratedGuidanceLine(text: string, line: number): boolean {
+  const lines = text.split(/\r?\n/);
+  let section = "";
+  for (let index = 0; index < line && index < lines.length; index += 1) {
+    const heading = lines[index]?.match(/^##\s+(.+)$/);
+    if (heading?.[1]) {
+      section = heading[1].trim().toLowerCase();
+    }
+  }
+  const current = lines[line - 1] ?? "";
+  return section === "permissions" || section === "subagents" || /^Tools:\s*/i.test(current);
 }
 
 async function verifyCodexPermissionCarryover(root: string): Promise<LintFinding[]> {
