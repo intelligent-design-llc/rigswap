@@ -57,6 +57,7 @@ export async function detectDrift(
       "local-fast": loaded.resolved.models["local-fast"],
     },
   });
+  plan = { ...plan, homeDir: workspace.homeDir };
   if (workspace.global) {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
     plan = { ...plan, files: await mergeExistingManagedMarkdown(plan.files) };

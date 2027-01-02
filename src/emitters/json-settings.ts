@@ -41,12 +41,11 @@ export function normalizeOpenCodeConfig(
   version: "v1" | "v2",
 ): Record<string, unknown> {
   const next = { ...config };
+  const rules = collectOpenCodePermissionRules(next);
   if (version === "v2") {
     next.mcp = normalizeMcpToV2(next.mcp);
-    const converted = next.permission ? permissionObjectToV2(next.permission) : [];
-    const current = Array.isArray(next.permissions) ? next.permissions : [];
-    if (converted.length > 0 || current.length > 0) {
-      next.permissions = [...converted, ...current];
+    if (rules.length > 0) {
+      next.permissions = orderCollectedRules(rules);
     }
     delete next.permission;
     if (next.provider !== undefined && next.providers === undefined) {
@@ -56,8 +55,8 @@ export function normalizeOpenCodeConfig(
     return next;
   }
   next.mcp = normalizeMcpToV1(next.mcp);
-  if (Array.isArray(next.permissions) && !next.permission) {
-    next.permission = permissionsArrayToV1(next.permissions);
+  if (rules.length > 0) {
+    next.permission = permissionsArrayToV1(orderCollectedRules(rules));
   }
   delete next.permissions;
   if (next.providers !== undefined && next.provider === undefined) {
@@ -65,6 +64,33 @@ export function normalizeOpenCodeConfig(
   }
   delete next.providers;
   return next;
+}
+
+export function collectOpenCodePermissionRules(config: Record<string, unknown>): Array<{
+  action: string;
+  resource: string;
+  effect: string;
+}> {
+  const rules: Array<{ action: string; resource: string; effect: string }> = [];
+  if (config.permission) {
+    for (const rule of permissionObjectToV2(config.permission)) {
+      if (isPermissionRule(rule)) {
+        rules.push(rule);
+      }
+    }
+  }
+  if (Array.isArray(config.permissions)) {
+    for (const rule of config.permissions) {
+      if (isPermissionRule(rule)) {
+        rules.push({
+          action: rule.action === "bash" ? "shell" : rule.action === "task" ? "subagent" : rule.action,
+          resource: rule.resource,
+          effect: rule.effect,
+        });
+      }
+    }
+  }
+  return dedupePermissionRules(rules);
 }
 
 function deepMerge(
@@ -193,10 +219,15 @@ function permissionsArrayToV1(permissions: unknown[]): Record<string, unknown> {
     const effect = typeof item.effect === "string" ? item.effect : "ask";
     const current = result[action];
     if (resource === "*") {
-      result[action] = effect;
+      if (isPlainObject(current)) {
+        current["*"] = effect;
+        result[action] = current;
+      } else {
+        result[action] = effect;
+      }
       continue;
     }
-    const table = isPlainObject(current) ? current : {};
+    const table = isPlainObject(current) ? current : typeof current === "string" ? { "*": current } : {};
     table[resource] = effect;
     result[action] = table;
   }
@@ -205,4 +236,34 @@ function permissionsArrayToV1(permissions: unknown[]): Record<string, unknown> {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isPermissionRule(value: unknown): value is { action: string; resource: string; effect: string } {
+  return (
+    isPlainObject(value) &&
+    typeof value.action === "string" &&
+    typeof value.resource === "string" &&
+    typeof value.effect === "string"
+  );
+}
+
+function dedupePermissionRules(
+  rules: Array<{ action: string; resource: string; effect: string }>,
+): Array<{ action: string; resource: string; effect: string }> {
+  const seen = new Map<string, { action: string; resource: string; effect: string }>();
+  for (const rule of rules) {
+    const key = `${rule.action}\0${rule.resource}`;
+    const current = seen.get(key);
+    if (!current || rule.effect === "deny" || (rule.effect === "ask" && current.effect === "allow")) {
+      seen.set(key, rule);
+    }
+  }
+  return [...seen.values()];
+}
+
+function orderCollectedRules(
+  rules: Array<{ action: string; resource: string; effect: string }>,
+): Array<{ action: string; resource: string; effect: string }> {
+  const rank: Record<string, number> = { allow: 0, ask: 1, deny: 2 };
+  return [...rules].sort((left, right) => (rank[left.effect] ?? 1) - (rank[right.effect] ?? 1));
 }

@@ -48,7 +48,7 @@ export async function syncHarness(
   targetPath: string,
   options: HarnessCommandOptions = {},
 ): Promise<SyncResult> {
-  const workspace = options.workspace ?? resolveWorkspace(targetPath, { ...(options.homeDir ? { home: options.homeDir } : {}) });
+  const workspace = await resolveSyncWorkspace(targetPath, options);
   const loaded = await loadHarness(workspace.manifestPath, {
     root: workspace.root,
     ...(options.offline ? { offline: true } : {}),
@@ -74,6 +74,7 @@ export async function syncHarness(
     rewriteTools: Boolean(options.rewriteTools),
     ...(options.opencodeVersion ? { opencodeVersion: options.opencodeVersion } : {}),
   });
+  plan = { ...plan, homeDir: workspace.homeDir };
   if (workspace.global) {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
     plan = { ...plan, files: await mergeExistingManagedMarkdown(plan.files) };
@@ -102,6 +103,21 @@ export async function syncHarness(
     findings: [...loaded.findings, ...plan.findings],
     enforcement: plan.enforcement ?? [],
   };
+}
+
+async function resolveSyncWorkspace(targetPath: string, options: HarnessCommandOptions): Promise<Workspace> {
+  const workspace = options.workspace ?? resolveWorkspace(targetPath, { ...(options.homeDir ? { home: options.homeDir } : {}) });
+  if (!workspace.global || (await pathExists(workspace.manifestPath))) {
+    return workspace;
+  }
+  const projectRoot = path.resolve(targetPath);
+  const projectManifest = path.join(projectRoot, MANIFEST_FILENAME);
+  if (await pathExists(projectManifest)) {
+    return resolveWorkspace(projectRoot, { home: workspace.homeDir });
+  }
+  throw new Error(
+    `No rigswap.yaml found at ${workspace.manifestPath}. Run \`rigswap init --global --yes\` for the user-level rig, or \`rigswap sync\` in the project that already has rigswap.yaml.`,
+  );
 }
 
 export async function scanFromManifest(

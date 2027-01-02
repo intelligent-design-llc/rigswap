@@ -388,7 +388,11 @@ async function verifyWithOpenCode(
       const { stdout, stderr } = await runBinary(detection.binary, ["debug", "config"], {
         cwd: path.dirname(configPath),
         timeout: 8000,
-        env: { ...process.env, ...(options.pathEnv ? { PATH: options.pathEnv } : {}) },
+        env: {
+          ...process.env,
+          ...(options.pathEnv ? { PATH: options.pathEnv } : {}),
+          OPENCODE_CONFIG: configPath,
+        },
       });
       const output = `${stdout}\n${stderr}`.trim();
       findings.push({

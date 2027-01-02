@@ -8,7 +8,9 @@ import { emitCursor } from "../emitters/cursor.js";
 import { emitAmp } from "../emitters/amp.js";
 import { emitGoose } from "../emitters/goose.js";
 import { emitLiteLLM } from "../emitters/litellm.js";
-import { mergeJsonSettingsFileDetailed, normalizeOpenCodeConfig } from "../emitters/json-settings.js";
+import { collectOpenCodePermissionRules, mergeJsonSettingsFileDetailed, normalizeOpenCodeConfig } from "../emitters/json-settings.js";
+import { parseFrontmatter, stringifyFrontmatter } from "../frontmatter.js";
+import { relocatePlanForGlobal } from "./global-paths.js";
 import {
   classifyRule,
   enforcementFindings,
@@ -158,9 +160,27 @@ export async function planMigration(
   }
 
   const guarded = await guardSourceOverwrites(scan, dedupeFiles(files), items);
-  const mergedMarkdown = await mergeExistingManagedMarkdown(guarded.files);
-  const managed = managedFromGeneratedFiles(mergedMarkdown);
-  const mergedJson = await mergeExistingJsonConfigs(mergedMarkdown, scan.root, detection.version);
+  const locatedFiles =
+    scan.scope === "global" || scan.ir.scope === "global"
+      ? relocatePlanForGlobal(
+          {
+            root: scan.root,
+            preset: options.preset,
+            backend: options.backend,
+            targets,
+            items: guarded.items,
+            files: guarded.files,
+            findings: [],
+            score: 0,
+            opencodeVersion: detection.version,
+          },
+          scan.ir.homeDir,
+        ).files
+      : guarded.files;
+  const mergedMarkdown = await mergeExistingManagedMarkdown(locatedFiles);
+  const mergedAgents = await mergeExistingOpenCodeAgents(mergedMarkdown, detection.version);
+  const managed = managedFromGeneratedFiles(mergedAgents);
+  const mergedJson = await mergeExistingJsonConfigs(mergedAgents, scan.root, detection.version);
   const mergedFiles = await mergeExistingTomlConfigs(mergedJson, scan.root);
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
@@ -304,7 +324,7 @@ function managedFromGeneratedFiles(files: PlannedFile[]): { mcpServers: string[]
         for (const id of Object.keys(servers)) {
           if (id !== "servers") mcpServers.add(id);
         }
-        if (Array.isArray(parsed.permissions)) permissions.push(...parsed.permissions);
+        permissions.push(...collectOpenCodePermissionRules(parsed));
       } catch {
         // Generated JSON is produced by rigswap.
       }
@@ -418,6 +438,49 @@ function targetFidelityFindings(scan: ScanResult, targets: TargetId[], files: Pl
   }
   void files;
   return findings;
+}
+
+async function mergeExistingOpenCodeAgents(files: PlannedFile[], version: OpenCodeVersion): Promise<PlannedFile[]> {
+  const merged: PlannedFile[] = [];
+  for (const file of files) {
+    if (!file.path.includes("/agents/") || !file.path.endsWith(".md") || file.target !== "opencode") {
+      merged.push(file);
+      continue;
+    }
+    const existing = await readTextIfExists(file.absolutePath);
+    if (existing === undefined) {
+      merged.push(file);
+      continue;
+    }
+    const current = parseFrontmatter(existing);
+    const generated = parseFrontmatter(file.content);
+    const existingRules = collectOpenCodePermissionRules(current.data);
+    const generatedRules = collectOpenCodePermissionRules(generated.data);
+    const generatedKeys = new Set(generatedRules.map((rule) => `${rule.action}\0${rule.resource}\0${rule.effect}`));
+    const extra = existingRules.filter((rule) => !generatedKeys.has(`${rule.action}\0${rule.resource}\0${rule.effect}`));
+    const dialectMatches =
+      version === "v1"
+        ? current.data.permissions === undefined && (existingRules.length === 0 || current.data.permission !== undefined)
+        : current.data.permission === undefined && (existingRules.length === 0 || current.data.permissions !== undefined);
+    if (extra.length === 0 && dialectMatches) {
+      merged.push(file);
+      continue;
+    }
+    const rules = [...existingRules, ...generatedRules];
+    const nextData = { ...current.data, ...generated.data };
+    delete nextData.permission;
+    delete nextData.permissions;
+    if (rules.length > 0) {
+      const normalized = normalizeOpenCodeConfig({ permissions: rules }, version);
+      if (version === "v1") {
+        nextData.permission = normalized.permission;
+      } else {
+        nextData.permissions = normalized.permissions;
+      }
+    }
+    merged.push({ ...file, content: stringifyFrontmatter(nextData, generated.body || current.body) });
+  }
+  return merged;
 }
 
 export async function mergeExistingManagedMarkdown(files: PlannedFile[]): Promise<PlannedFile[]> {
