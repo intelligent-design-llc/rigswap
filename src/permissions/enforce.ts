@@ -1,5 +1,15 @@
 import { codexPrefixMatches, parseCodexPrefixRules } from "../codex-rules.js";
 import type { PermissionSet, TargetId } from "../types.js";
+import {
+  claudePathMatches as matchClaudePath,
+  codexFilesystemPaths,
+  openCodePathResources,
+  pathMatchMatrix,
+} from "./paths.js";
+
+export function claudePathMatches(pattern: string, sample: string): boolean {
+  return matchClaudePath(pattern, sample, { effect: "deny" });
+}
 
 export type EnforcementStatus = "ENFORCED" | "PARTIAL" | "UNENFORCED";
 
@@ -87,11 +97,27 @@ export function classifyRule(rule: PermissionRule, target: "opencode" | "codex" 
 }
 
 export function mapOpenCodeRule(rule: PermissionRule): OpenCodePermissionRule {
-  return {
+  return mapOpenCodeRules(rule)[0] ?? {
     action: openCodeAction(rule.tool),
     resource: openCodeResource(rule),
     effect: rule.effect,
   };
+}
+
+export function mapOpenCodeRules(rule: PermissionRule): OpenCodePermissionRule[] {
+  if (rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") {
+    const resources = rule.pattern ? openCodePathResources(rule.pattern, rule.effect) : ["*"];
+    return (resources.length > 0 ? resources : [openCodeResource(rule)]).map((resource) => ({
+      action: openCodeAction(rule.tool),
+      resource,
+      effect: rule.effect,
+    }));
+  }
+  return [{
+    action: openCodeAction(rule.tool),
+    resource: openCodeResource(rule),
+    effect: rule.effect,
+  }];
 }
 
 export function orderOpenCodePermissions(
@@ -164,21 +190,24 @@ export function enforcementFindings(results: EnforcementResult[]): Array<{
 }
 
 function classifyOpenCode(rule: PermissionRule): EnforcementResult {
-  if ((rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") && rule.pattern && (rule.pattern.startsWith("~/") || rule.pattern.startsWith("/") || rule.pattern.startsWith("//"))) {
-    return {
-      rule: rule.raw,
-      effect: rule.effect,
-      target: "opencode",
-      status: "UNENFORCED",
-      unblocked: sampleCommands(rule),
-      note: "OpenCode checks worktree-relative paths, so home or absolute path rules do not match the emitted resource.",
-    };
+  if ((rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") && rule.pattern) {
+    const resources = openCodePathResources(rule.pattern, rule.effect);
+    if (resources.length === 0) {
+      return {
+        rule: rule.raw,
+        effect: rule.effect,
+        target: "opencode",
+        status: "UNENFORCED",
+        unblocked: sampleCommands(rule),
+        note: "OpenCode checks worktree-relative paths, so home, absolute, or escaping path rules do not match the emitted resource.",
+      };
+    }
   }
-  const mapped = mapOpenCodeRule(rule);
+  const mapped = mapOpenCodeRules(rule);
   const samples = sampleCommands(rule);
   const mismatches = samples.filter((sample) => {
     const claude = ruleMatchesSample(rule, sample);
-    const openCode = openCodeDecision([mapped], mapped.action, sample) === rule.effect;
+    const openCode = openCodeDecision(mapped, mapped[0]?.action ?? "read", sample) === rule.effect;
     return claude !== openCode;
   });
   if (mismatches.length === 0) {
@@ -206,14 +235,30 @@ function classifyCodex(rule: PermissionRule): EnforcementResult {
     if (!rule.pattern) {
       return unenforced(rule, "codex", "Codex filesystem profiles need a path.");
     }
+    const mapped = codexFilesystemPaths(rule.pattern);
+    if (mapped.skipped || (mapped.absolute.length === 0 && mapped.workspace.length === 0)) {
+      return unenforced(rule, "codex", mapped.skipped ?? "Codex filesystem profiles need a safe path.");
+    }
+    const samples = sampleCommands(rule);
+    const unblocked = samples.filter((sample) => ruleMatchesSample(rule, sample) && !codexPathBlocked(mapped, sample));
     if (rule.tool !== "Read") {
       return {
         rule: rule.raw,
         effect: rule.effect,
         target: "codex",
-        status: "PARTIAL",
-        unblocked: [],
+        status: unblocked.length > 0 ? "PARTIAL" : "PARTIAL",
+        unblocked,
         note: "Codex filesystem deny blocks both reads and writes for this path.",
+      };
+    }
+    if (unblocked.length > 0) {
+      return {
+        rule: rule.raw,
+        effect: rule.effect,
+        target: "codex",
+        status: "PARTIAL",
+        unblocked,
+        note: "Codex filesystem matching does not cover every Claude path match.",
       };
     }
     return {
@@ -222,7 +267,7 @@ function classifyCodex(rule: PermissionRule): EnforcementResult {
       target: "codex",
       status: "ENFORCED",
       unblocked: [],
-      note: "Mapped to a Codex filesystem deny.",
+      note: "Mapped to Codex filesystem denies covering the Claude path matcher.",
     };
   }
   const prefix = codexPrefixFor(rule) ?? codexPartialPrefix(rule);
@@ -278,7 +323,7 @@ function ruleMatchesSample(rule: PermissionRule, sample: string): boolean {
   if (!rule.pattern) {
     return true;
   }
-  return globMatch(rule.pattern.replace(/^\.\//, ""), sample.replace(/^\.\//, ""), { trailingBare: false });
+  return matchClaudePath(rule.pattern, sample, { effect: rule.effect });
 }
 
 function sampleCommands(rule: PermissionRule): string[] {
@@ -286,8 +331,7 @@ function sampleCommands(rule: PermissionRule): string[] {
     if (!rule.pattern) {
       return ["sample"];
     }
-    const relative = rule.pattern.replace(/^\.\//, "");
-    return [relative, relative.replace(/\*\*$/, "nested/file"), "nested/.env", "/etc/shadow", "../.ssh/id_rsa"];
+    return pathMatchMatrix(rule.pattern, rule.effect);
   }
   const base = (rule.pattern ?? "*").replace(/:\*$/, "").replace(/\*$/, "").trim() || "command";
   return [
@@ -330,6 +374,17 @@ function globMatch(pattern: string, value: string, options: { trailingBare: bool
 
 function countStars(pattern: string): number {
   return [...pattern].filter((char) => char === "*").length;
+}
+
+function codexPathBlocked(
+  mapped: { absolute: string[]; workspace: string[] },
+  sample: string,
+): boolean {
+  const relative = sample.replace(/^\.\//, "");
+  return [...mapped.workspace, ...mapped.absolute].some((pattern) => {
+    const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\u0000").replace(/\*/g, "[^/]*").replace(/\u0000/g, ".*");
+    return new RegExp(`^${escaped}$`).test(relative) || new RegExp(`^${escaped}$`).test(sample);
+  });
 }
 
 function tokenize(command: string): string[] {

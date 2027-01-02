@@ -13,7 +13,10 @@ import type { Workspace } from "./workspace.js";
 import { resolveWorkspace } from "./workspace.js";
 import { findInstructionCoexistence } from "../coexist.js";
 import { DEFAULT_TOOL_LINT_TARGETS, findToolNameHits } from "../tool-names.js";
-import { classifyRule, enforcementFindings, permissionRules } from "../permissions/enforce.js";
+import { classifyRule, enforcementFindings } from "../permissions/enforce.js";
+import { planMigration } from "./plan.js";
+import { scanProject } from "./scan.js";
+import { scanFromManifest } from "./sync.js";
 
 export interface VerifyResult {
   ok: boolean;
@@ -169,57 +172,54 @@ async function verifyPermissionEnforcement(
   root: string,
   offline: boolean,
 ): Promise<ReturnType<typeof classifyRule>[]> {
-  const manifestText = await readTextIfExists(workspace.manifestPath);
-  if (manifestText) {
-    try {
-      const loaded = await loadHarness(workspace.manifestPath, { root, ...(offline ? { offline: true } : {}) });
-      const targets = loaded.resolved.targets.filter(
-        (target): target is "opencode" | "codex" | "cursor" => target === "opencode" || target === "codex" || target === "cursor",
-      );
-      return permissionRules(loaded.resolved.permissions).flatMap((rule) => targets.map((target) => classifyRule(rule, target)));
-    } catch {
-      return [];
-    }
-  }
-  const runManifestText = await readTextIfExists(path.join(root, STATE_DIR, "manifest.json"));
-  if (runManifestText) {
-    try {
-      const runManifest = JSON.parse(runManifestText) as {
-        enforcement?: Array<{ rule: string; effect?: string; target: string; status: string; note: string; unblocked: string[] }>;
-      };
-      if (Array.isArray(runManifest.enforcement) && runManifest.enforcement.length > 0) {
-        return runManifest.enforcement.map((item) => ({
-          rule: item.rule,
-          effect: item.effect === "allow" || item.effect === "ask" || item.effect === "deny" ? item.effect : "deny",
-          target: item.target as "opencode" | "codex" | "cursor",
-          status: item.status as "ENFORCED" | "PARTIAL" | "UNENFORCED",
-          unblocked: item.unblocked ?? [],
-          note: item.note,
-        }));
-      }
-    } catch {
-      // Fall through to source settings.
-    }
-  }
-  const settingsText = await readTextIfExists(path.join(root, ".claude", "settings.json"));
-  if (!settingsText) {
-    return [];
-  }
   try {
-    const parsed = JSON.parse(settingsText) as { permissions?: { allow?: unknown; ask?: unknown; deny?: unknown } };
-    const permissions = {
-      allow: Array.isArray(parsed.permissions?.allow) ? parsed.permissions.allow.filter((item): item is string => typeof item === "string") : [],
-      ask: Array.isArray(parsed.permissions?.ask) ? parsed.permissions.ask.filter((item): item is string => typeof item === "string") : [],
-      deny: Array.isArray(parsed.permissions?.deny) ? parsed.permissions.deny.filter((item): item is string => typeof item === "string") : [],
-    };
-    const targets: Array<"opencode" | "codex" | "cursor"> = [];
+    const manifestText = await readTextIfExists(workspace.manifestPath);
+    if (manifestText) {
+      const loaded = await loadHarness(workspace.manifestPath, { root, ...(offline ? { offline: true } : {}) });
+      const scan = await scanFromManifest(root, loaded.resolved, workspace.homeDir, { manifestPath: workspace.manifestPath });
+      const plan = await planMigration(scan, {
+        preset: loaded.resolved.preset,
+        backend: loaded.resolved.backend.id,
+        target: loaded.resolved.targets.join(","),
+        endpoint: loaded.resolved.backend.endpoint,
+      });
+      return (plan.enforcement ?? []).map(toClassifyResult);
+    }
+    const scan = await scanProject(root, "repo", workspace.homeDir, "auto");
+    const targets: string[] = [];
     if (await pathExists(path.join(root, "opencode.json"))) targets.push("opencode");
     if (await pathExists(path.join(root, ".codex", "config.toml"))) targets.push("codex");
     if (await pathExists(path.join(root, ".cursor", "cli.json"))) targets.push("cursor");
-    return permissionRules(permissions).flatMap((rule) => targets.map((target) => classifyRule(rule, target)));
+    if (targets.length === 0) {
+      return [];
+    }
+    const plan = await planMigration(scan, {
+      preset: "portable-all",
+      backend: "llama-swap",
+      target: targets.join(","),
+    });
+    return (plan.enforcement ?? []).map(toClassifyResult);
   } catch {
     return [];
   }
+}
+
+function toClassifyResult(item: {
+  rule: string;
+  effect?: string;
+  target: string;
+  status: string;
+  note: string;
+  unblocked: string[];
+}): ReturnType<typeof classifyRule> {
+  return {
+    rule: item.rule,
+    effect: item.effect === "allow" || item.effect === "ask" || item.effect === "deny" ? item.effect : "deny",
+    target: item.target as "opencode" | "codex" | "cursor",
+    status: item.status as "ENFORCED" | "PARTIAL" | "UNENFORCED",
+    unblocked: item.unblocked ?? [],
+    note: item.note,
+  };
 }
 
 async function verifyGeneratedToolNames(

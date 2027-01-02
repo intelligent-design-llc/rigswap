@@ -114,6 +114,14 @@ export async function scanFromManifest(
     homeDir,
     from: parseFrom("auto"),
   });
+  if (ir.permissions.allow.length + ir.permissions.ask.length + ir.permissions.deny.length === 0) {
+    ir.permissions = {
+      allow: [...live.ir.permissions.allow],
+      ask: [...live.ir.permissions.ask],
+      deny: [...live.ir.permissions.deny],
+      ...(live.ir.permissions.defaultMode ? { defaultMode: live.ir.permissions.defaultMode } : {}),
+    };
+  }
   const protectedPaths = new Set<string>([options.manifestPath ?? path.join(root, MANIFEST_FILENAME)]);
   for (const filePath of live.ir.protectedPaths ?? collectSourcePaths(live.ir)) {
     const resolved = path.resolve(filePath);

@@ -4,6 +4,7 @@ import { readManagedState } from "../engine/managed-state.js";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { filesystemPathFromRule, renderCodexPrefixRules } from "../codex-rules.js";
+import { codexFilesystemPaths } from "../permissions/paths.js";
 import { codexPartialPrefix, codexPrefixFor, parsePermissionRule } from "../permissions/enforce.js";
 import { stringifyFrontmatter } from "../frontmatter.js";
 import { envVarNameFromRef, looksLikeSecretValue, placeholderEnvName } from "../secrets.js";
@@ -343,10 +344,15 @@ function applyCodexPermissions(tomlDoc: Record<string, unknown>, permissions: Pr
   for (const rule of permissions.deny) {
     const deniedPath = filesystemPathFromRule(rule);
     if (!deniedPath) continue;
-    if (deniedPath.startsWith("//") || deniedPath.startsWith("/")) {
-      filesystem[deniedPath.replace(/^\/\//, "/")] = "deny";
-    } else {
-      workspace[deniedPath] = "deny";
+    const mapped = codexFilesystemPaths(deniedPath);
+    for (const absolute of mapped.absolute) {
+      filesystem[absolute] = "deny";
+    }
+    for (const relative of mapped.workspace) {
+      if (relative.includes("..")) {
+        continue;
+      }
+      workspace[relative] = "deny";
     }
   }
   if (Object.keys(workspace).length > 1 || Object.keys(filesystem).length > 1) {

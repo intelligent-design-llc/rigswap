@@ -1,6 +1,7 @@
 import type { BackendId, LogicalTier, ModelTier, OpenCodeVersion, PermissionSet } from "./types.js";
 import { envVarNameFromRef, isEnvReference, looksLikeSecretValue, placeholderEnvName, toOpenCodeEnv } from "./secrets.js";
 import { normalizeClaudeSpecifier, parseClaudeToolList, parseClaudeToolSpec } from "./tools.js";
+import { openCodePathResources } from "./permissions/paths.js";
 
 export interface BackendPreset {
   id: BackendId;
@@ -248,19 +249,19 @@ export interface OpenCodePermission {
 export function mapPermissions(permissions: PermissionSet): OpenCodePermission[] {
   const rules: OpenCodePermission[] = [];
   for (const rule of expandPermissionRules(permissions.allow)) {
-    rules.push(mapPermissionRule(rule, "allow"));
+    rules.push(...mapPermissionRules(rule, "allow"));
   }
   for (const rule of expandPermissionRules(permissions.ask)) {
-    rules.push(mapPermissionRule(rule, "ask"));
+    rules.push(...mapPermissionRules(rule, "ask"));
   }
   for (const rule of expandPermissionRules(permissions.deny)) {
-    rules.push(mapPermissionRule(rule, "deny"));
+    rules.push(...mapPermissionRules(rule, "deny"));
   }
   return sortPermissionRules(rules);
 }
 
 export function projectDenyPermissions(permissions: PermissionSet): OpenCodePermission[] {
-  return expandPermissionRules(permissions.deny).map((rule) => mapPermissionRule(rule, "deny"));
+  return expandPermissionRules(permissions.deny).flatMap((rule) => mapPermissionRules(rule, "deny"));
 }
 
 function expandPermissionRules(rules: string[]): string[] {
@@ -295,18 +296,36 @@ export function mapPermissionRule(
   if (!/^[A-Za-z0-9_]+(?:\(.*\))?$/.test(trimmed)) {
     return { action: "*", resource: rule, effect: effect === "allow" ? "ask" : effect };
   }
+  return mapPermissionRules(rule, effect, version)[0] ?? { action: "*", resource: trimmed, effect };
+}
+
+export function mapPermissionRules(
+  rule: string,
+  effect: "allow" | "ask" | "deny",
+  version: OpenCodeVersion = "v2",
+): OpenCodePermission[] {
+  const trimmed = rule.trim();
+  if (!/^[A-Za-z0-9_]+(?:\(.*\))?$/.test(trimmed)) {
+    return [{ action: "*", resource: rule, effect: effect === "allow" ? "ask" : effect }];
+  }
   const parsed = parseClaudeToolSpec(trimmed);
-  return {
+  const resources =
+    parsed.tool === "Read" || parsed.tool === "Edit" || parsed.tool === "Write" || parsed.tool === "MultiEdit"
+      ? openCodePathResources(parsed.specifier, effect)
+      : [];
+  const mapped = resources.length > 0 ? resources : [openCodeResource(parsed.tool, parsed.specifier)];
+  return mapped.map((resource) => ({
     action: mapToolAction(parsed.tool, version),
-    resource: openCodeResource(parsed.tool, parsed.specifier),
+    resource,
     effect,
-  };
+  }));
 }
 
 export function openCodeResource(tool: string, specifier: string | undefined): string {
   const value = specifier || "*";
   if (tool === "Read" || tool === "Edit" || tool === "Write" || tool === "MultiEdit" || tool === "read" || tool === "edit" || tool === "write") {
-    return value.replace(/^\.\//, "");
+    const resources = openCodePathResources(value, "deny");
+    return resources[0] ?? value.replace(/^\.\//, "").replace(/^\//, "");
   }
   return value;
 }

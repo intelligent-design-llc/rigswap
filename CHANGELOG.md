@@ -10,6 +10,8 @@
 - Exit non-zero from `watch --once` when sync refuses, and refuse an empty project directory.
 - Deep-merge Codex filesystem profiles so existing user denies stay in place, emit OpenCode path rules as worktree-relative paths, and report user-level Codex sandbox conflicts.
 - Make `verify` report permission enforcement after a plain migrate, accept `plan --strict`, and keep backticked tool-name rewrites grammatical.
+- Apply Claude gitignore-style path semantics, map `/path` as settings-root-relative and `//path` as absolute, recompute verify enforcement from current sources, and reject Codex `..` patterns.
+- Isolate test HOME and PATH so OpenCode version detection does not depend on the host machine.
 
 ## 0.8.4
 
