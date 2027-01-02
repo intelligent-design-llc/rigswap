@@ -6,7 +6,7 @@ import { runCli } from "../src/cli.js";
 import { pathExists } from "../src/fsutil.js";
 import { rewriteToolNames } from "../src/tool-names.js";
 import { VERSION } from "../src/version.js";
-import { cleanupDir } from "./helpers.js";
+import { cleanupDir, packageVersion } from "./helpers.js";
 
 const dirs: string[] = [];
 
@@ -323,8 +323,8 @@ describe("v0.8.3 QA repros", () => {
     expect(rolled.code, rolled.stderr || rolled.stdout).toBe(0);
   });
 
-  it("reports version 0.8.4", () => {
-    expect(VERSION).toBe("0.8.4");
+  it("reports version 0.9.0", async () => {
+    expect(VERSION).toBe(await packageVersion());
   });
 });
 

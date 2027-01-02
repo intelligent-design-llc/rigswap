@@ -240,6 +240,7 @@ export interface PlannedFile {
   source: string;
   target: TargetId | "state";
   reason: string;
+  opencodeVersion?: OpenCodeVersion;
   mode?: number;
 }
 
@@ -263,6 +264,8 @@ export interface MigrationPlan {
   opencodeVersionNote?: string;
   sources?: SourceId[];
   skippedSourceFiles?: string[];
+  enforcement?: Array<{ rule: string; effect?: string; target: string; status: string; note: string; unblocked: string[] }>;
+  managed?: { mcpServers: string[]; permissions: unknown[] };
   protectedPaths?: string[];
   homeDir?: string;
 }
@@ -298,6 +301,8 @@ export interface RunManifest {
   lastBackupId?: string;
   files: Record<string, string>;
   updatedAt: string;
+  enforcement?: Array<{ rule: string; effect?: string; target: string; status: string; note: string; unblocked: string[] }>;
+  targets?: string[];
 }
 
 export interface CliOptions {

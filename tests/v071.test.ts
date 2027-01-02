@@ -14,7 +14,7 @@ import { scanProject } from "../src/engine/scan.js";
 import { resolveExtendsRef, resolveHarnessManifest, resolveNpmRef } from "../src/harness/extends.js";
 import { validateManifestText } from "../src/schema.js";
 import { STATE_DIR } from "../src/version.js";
-import { cleanupDir } from "./helpers.js";
+import { cleanupDir, packageVersion } from "./helpers.js";
 import { pathExists } from "../src/fsutil.js";
 
 const dirs: string[] = [];
@@ -322,9 +322,9 @@ describe("v0.7.1 remote extends hardening", () => {
 });
 
 describe("v0.7.1 hygiene", () => {
-  it("pins the GitHub Action to 0.8.4 and keeps args out of expression interpolation", async () => {
+  it("pins the GitHub Action to the package version and keeps args out of expression interpolation", async () => {
     const action = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
-    expect(action).toContain('default: "0.8.4"');
+    expect(action).toContain(`default: "${await packageVersion()}"`);
     expect(action).toContain('npx --yes "rigswap@${RIGSWAP_VERSION}"');
     expect(action).toContain("RIGSWAP_ARGS: ${{ inputs.args }}");
     expect(action).not.toContain("rigswap drift ${{ inputs.args }}");

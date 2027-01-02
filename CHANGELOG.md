@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.0
+
+- Classify each permission rule per target as ENFORCED, PARTIAL, or UNENFORCED. Print that summary during migrate, sync, plan, and verify, include it in `--json`, and exit 3 from `--strict` when any deny is not ENFORCED. `--strict` still writes files and only sets the exit code.
+- Keep existing OpenCode deny rules across dialect conversion, order denies after allows, and update previously generated MCP servers and permissions on sync. V1 webfetch is a single action, so a per-URL allow can be dropped with a warning when a deny must be preserved; an explicit global webfetch allow is kept.
+- Carry the OpenCode dialect as an explicit field on every planned OpenCode file so `--scope all --opencode-version v1` writes V1 project, user-level, and subagent configs.
+- Merge existing OpenCode user, project, and subagent permission files before rewriting them, including `--global` writes to `~/.config/opencode/opencode.json`.
+- Never emit an OpenCode V1 `webfetch` object. If any webfetch deny is present, V1 writes `"webfetch": "deny"` unless an explicit global webfetch allow is already set. Domain-specific denies are labeled PARTIAL when broadened, or UNENFORCED when a global allow is kept.
+- Run OpenCode validation with plugins disabled and a hard timeout that escalates to SIGKILL, and report a timeout as a warning so `rigswap demo` cannot hang.
+- Make `plan` in an empty directory suggest `rigswap demo`.
+- Preserve project and user scoped permission sets when Claude and Codex sources are merged, so `sync --scope all` keeps project denies.
+- Require `verify` to find the matching deny in the current target file before labeling a rule ENFORCED.
+- Restrict `--global` to user-level targets. `sync --global` no longer falls back to a project `rigswap.yaml`.
+- Deep-merge Codex filesystem profiles so existing user denies and profile descriptions stay in place, emit OpenCode path rules as worktree-relative paths, and report user-level Codex sandbox conflicts.
+- Apply Claude gitignore-style path semantics, map `/path` as settings-root-relative and `//path` as absolute, write `Read(**/.env)` so the root `.env` is denied, and reject Codex `..` patterns.
+- Write `--scope all` user-scope denies to user-level OpenCode and Codex configs, including when `~/.claude/CLAUDE.md` is absent.
+- Make `verify` report permission enforcement after a plain migrate, pin OpenCode debug config to the file under test, and isolate that check from leftover user-level configs.
+- Keep backticked tool-name rewrites grammatical, attribute Cursor MCP sources to `.cursor/mcp.json`, and report a migrated OpenCode allow dropped by an existing deny.
+- Add a black-box conformance suite under `tests/conformance/` and a CI job that runs it against packed rigswap plus OpenCode 1.19.6 and Codex 0.180.0.
+- Isolate test HOME and PATH so OpenCode version detection does not depend on the host machine.
+
 ## 0.8.4
 
 - Map Claude `Bash(...:*)` deny and ask rules to Codex execpolicy prefixes that match real commands, and name rules Codex cannot enforce.

@@ -8,7 +8,7 @@ import {
 } from "../harness/manifest.js";
 import { parseProject } from "../parsers/index.js";
 import { collectSourcePaths } from "../parsers/merge.js";
-import type { LintFinding, ScanResult } from "../types.js";
+import type { LintFinding, OpenCodeVersionRequest, ScanResult } from "../types.js";
 import { STATE_DIR, VERSION } from "../version.js";
 import { lintProject, scoreCompatibility } from "../lint.js";
 import { isGeneratedHarnessOutput, isManagedOutput } from "../managed.js";
@@ -31,6 +31,7 @@ export interface SyncResult extends MigrateResult {
   statePath: string;
   planned: string[];
   findings: LintFinding[];
+  enforcement?: Array<{ rule: string; effect?: string; target: string; status: string; note: string; unblocked: string[] }>;
 }
 
 export interface HarnessCommandOptions {
@@ -40,13 +41,14 @@ export interface HarnessCommandOptions {
   workspace?: Workspace;
   rewriteTools?: boolean;
   force?: boolean;
+  opencodeVersion?: OpenCodeVersionRequest;
 }
 
 export async function syncHarness(
   targetPath: string,
   options: HarnessCommandOptions = {},
 ): Promise<SyncResult> {
-  const workspace = options.workspace ?? resolveWorkspace(targetPath, { ...(options.homeDir ? { home: options.homeDir } : {}) });
+  const workspace = await resolveSyncWorkspace(targetPath, options);
   const loaded = await loadHarness(workspace.manifestPath, {
     root: workspace.root,
     ...(options.offline ? { offline: true } : {}),
@@ -57,6 +59,7 @@ export async function syncHarness(
   }
   const scan = await scanFromManifest(workspace.root, loaded.resolved, workspace.homeDir, {
     manifestPath: workspace.manifestPath,
+    scope: workspace.global ? "global" : workspace.scanScope,
   });
   let plan = await planMigration(scan, {
     preset: loaded.resolved.preset,
@@ -69,7 +72,9 @@ export async function syncHarness(
       "local-fast": loaded.resolved.models["local-fast"],
     },
     rewriteTools: Boolean(options.rewriteTools),
+    ...(options.opencodeVersion ? { opencodeVersion: options.opencodeVersion } : {}),
   });
+  plan = { ...plan, homeDir: workspace.homeDir };
   if (workspace.global) {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
     plan = { ...plan, files: await mergeExistingManagedMarkdown(plan.files) };
@@ -95,23 +100,50 @@ export async function syncHarness(
     ...migrated,
     statePath: workspace.global ? `${STATE_DIR}/state.json` : `${STATE_DIR}/state.json`,
     planned: plan.files.map((file) => file.path),
-    findings: loaded.findings,
+    findings: [...loaded.findings, ...plan.findings],
+    enforcement: plan.enforcement ?? [],
   };
+}
+
+async function resolveSyncWorkspace(targetPath: string, options: HarnessCommandOptions): Promise<Workspace> {
+  const workspace = options.workspace ?? resolveWorkspace(targetPath, { ...(options.homeDir ? { home: options.homeDir } : {}) });
+  if (!workspace.global || (await pathExists(workspace.manifestPath))) {
+    return workspace;
+  }
+  throw new Error(
+    `No user-level rigswap.yaml found at ${workspace.manifestPath}. Run \`rigswap init --global --yes\` for the user-level rig. \`sync --global\` only writes user-level targets.`,
+  );
 }
 
 export async function scanFromManifest(
   root: string,
   manifest: HarnessManifest,
   homeDir = resolveHomeDir(),
-  options: { manifestPath?: string } = {},
+  options: { manifestPath?: string; scope?: ScanResult["scope"] } = {},
 ): Promise<ScanResult> {
   const ir = irFromManifest(manifest, root, homeDir, options);
+  const liveScope = options.scope ?? "repo";
   const live = await parseProject({
-    root,
-    scope: "repo",
+    root: liveScope === "global" ? homeDir : root,
+    scope: liveScope,
     homeDir,
     from: parseFrom("auto"),
   });
+  ir.scope = liveScope;
+  if (live.ir.repoPermissions) {
+    ir.repoPermissions = live.ir.repoPermissions;
+  }
+  if (live.ir.globalPermissions) {
+    ir.globalPermissions = live.ir.globalPermissions;
+  }
+  if (ir.permissions.allow.length + ir.permissions.ask.length + ir.permissions.deny.length === 0) {
+    ir.permissions = {
+      allow: [...live.ir.permissions.allow],
+      ask: [...live.ir.permissions.ask],
+      deny: [...live.ir.permissions.deny],
+      ...(live.ir.permissions.defaultMode ? { defaultMode: live.ir.permissions.defaultMode } : {}),
+    };
+  }
   const protectedPaths = new Set<string>([options.manifestPath ?? path.join(root, MANIFEST_FILENAME)]);
   for (const filePath of live.ir.protectedPaths ?? collectSourcePaths(live.ir)) {
     const resolved = path.resolve(filePath);
@@ -126,8 +158,8 @@ export async function scanFromManifest(
   ir.protectedPaths = [...protectedPaths];
   const findings = await lintProject(ir, manifest.targets.length > 0 ? { targets: manifest.targets } : {});
   return {
-    root,
-    scope: "repo",
+    root: liveScope === "global" ? homeDir : root,
+    scope: liveScope,
     ir,
     findings,
     score: scoreCompatibility(ir, findings),

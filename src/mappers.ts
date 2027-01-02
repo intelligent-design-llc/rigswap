@@ -1,6 +1,7 @@
 import type { BackendId, LogicalTier, ModelTier, OpenCodeVersion, PermissionSet } from "./types.js";
 import { envVarNameFromRef, isEnvReference, looksLikeSecretValue, placeholderEnvName, toOpenCodeEnv } from "./secrets.js";
 import { normalizeClaudeSpecifier, parseClaudeToolList, parseClaudeToolSpec } from "./tools.js";
+import { openCodePathResources, type PathScope } from "./permissions/paths.js";
 
 export interface BackendPreset {
   id: BackendId;
@@ -245,22 +246,22 @@ export interface OpenCodePermission {
   effect: "allow" | "ask" | "deny";
 }
 
-export function mapPermissions(permissions: PermissionSet): OpenCodePermission[] {
+export function mapPermissions(permissions: PermissionSet, scope: PathScope = "project"): OpenCodePermission[] {
   const rules: OpenCodePermission[] = [];
   for (const rule of expandPermissionRules(permissions.allow)) {
-    rules.push(mapPermissionRule(rule, "allow"));
+    rules.push(...mapPermissionRules(rule, "allow", "v2", scope));
   }
   for (const rule of expandPermissionRules(permissions.ask)) {
-    rules.push(mapPermissionRule(rule, "ask"));
+    rules.push(...mapPermissionRules(rule, "ask", "v2", scope));
   }
   for (const rule of expandPermissionRules(permissions.deny)) {
-    rules.push(mapPermissionRule(rule, "deny"));
+    rules.push(...mapPermissionRules(rule, "deny", "v2", scope));
   }
   return sortPermissionRules(rules);
 }
 
-export function projectDenyPermissions(permissions: PermissionSet): OpenCodePermission[] {
-  return expandPermissionRules(permissions.deny).map((rule) => mapPermissionRule(rule, "deny"));
+export function projectDenyPermissions(permissions: PermissionSet, scope: PathScope = "project"): OpenCodePermission[] {
+  return expandPermissionRules(permissions.deny).flatMap((rule) => mapPermissionRules(rule, "deny", "v2", scope));
 }
 
 function expandPermissionRules(rules: string[]): string[] {
@@ -295,12 +296,45 @@ export function mapPermissionRule(
   if (!/^[A-Za-z0-9_]+(?:\(.*\))?$/.test(trimmed)) {
     return { action: "*", resource: rule, effect: effect === "allow" ? "ask" : effect };
   }
+  return mapPermissionRules(rule, effect, version)[0] ?? { action: "*", resource: trimmed, effect };
+}
+
+export function mapPermissionRules(
+  rule: string,
+  effect: "allow" | "ask" | "deny",
+  version: OpenCodeVersion = "v2",
+  scope: PathScope = "project",
+): OpenCodePermission[] {
+  const trimmed = rule.trim();
+  if (!/^[A-Za-z0-9_]+(?:\(.*\))?$/.test(trimmed)) {
+    return [{ action: "*", resource: rule, effect: effect === "allow" ? "ask" : effect }];
+  }
   const parsed = parseClaudeToolSpec(trimmed);
-  return {
+  const resources =
+    parsed.tool === "Read" || parsed.tool === "Edit" || parsed.tool === "Write" || parsed.tool === "MultiEdit"
+      ? openCodePathResources(parsed.specifier, effect, scope)
+      : [];
+  if (
+    (parsed.tool === "Read" || parsed.tool === "Edit" || parsed.tool === "Write" || parsed.tool === "MultiEdit") &&
+    resources.length === 0
+  ) {
+    return [];
+  }
+  const mapped = resources.length > 0 ? resources : [openCodeResource(parsed.tool, parsed.specifier, scope)];
+  return mapped.map((resource) => ({
     action: mapToolAction(parsed.tool, version),
-    resource: parsed.specifier || "*",
+    resource,
     effect,
-  };
+  }));
+}
+
+export function openCodeResource(tool: string, specifier: string | undefined, scope: PathScope = "project"): string {
+  const value = specifier || "*";
+  if (tool === "Read" || tool === "Edit" || tool === "Write" || tool === "MultiEdit" || tool === "read" || tool === "edit" || tool === "write") {
+    const resources = openCodePathResources(value, "deny", scope);
+    return resources[0] ?? value.replace(/^\.\//, "").replace(/^\//, "");
+  }
+  return value;
 }
 
 export function mapToolAction(tool: string, version: OpenCodeVersion = "v2"): string {
@@ -347,6 +381,7 @@ export function mapAgentToolsToPermissions(
   tools: string[] | undefined,
   projectDenies: OpenCodePermission[] = [],
   version: OpenCodeVersion = "v2",
+  scope: PathScope = "project",
 ): OpenCodePermission[] {
   const parsedTools = (tools ?? []).flatMap((tool) => parseClaudeToolList(tool));
   if (parsedTools.length === 0 && projectDenies.length === 0) {
@@ -356,7 +391,7 @@ export function mapAgentToolsToPermissions(
     const spec = parseClaudeToolSpec(tool);
     return {
       action: mapToolAction(spec.tool, version),
-      resource: spec.specifier || "*",
+      resource: openCodeResource(spec.tool, spec.specifier, scope),
       effect: "allow" as const,
     };
   });
@@ -383,6 +418,13 @@ export function permissionsToV1(
   }
   const permission: Record<string, "allow" | "ask" | "deny" | Record<string, "allow" | "ask" | "deny">> = {};
   for (const [action, entries] of grouped) {
+    if (action === "webfetch") {
+      const collapsed = collapseV1Webfetch(entries);
+      if (collapsed) {
+        permission.webfetch = collapsed;
+      }
+      continue;
+    }
     if (entries.length === 1 && entries[0]?.resource === "*") {
       permission[action] = entries[0].effect;
       continue;
@@ -394,6 +436,52 @@ export function permissionsToV1(
     permission[action] = nested;
   }
   return permission;
+}
+
+/** OpenCode V1 webfetch accepts only a single action string, never a pattern object. */
+export function collapseV1Webfetch(
+  entries: Array<{ resource: string; effect: "allow" | "ask" | "deny" }>,
+): "allow" | "ask" | "deny" | undefined {
+  if (entries.length === 0) {
+    return undefined;
+  }
+  if (entries.every((entry) => entry.resource === "*") && entries.length === 1) {
+    return entries[0]?.effect;
+  }
+  const hasAllow = entries.some((entry) => entry.effect === "allow");
+  const hasDeny = entries.some((entry) => entry.effect === "deny");
+  const hasGlobalAllow = entries.some((entry) => entry.effect === "allow" && entry.resource === "*");
+  if (hasDeny && hasGlobalAllow) {
+    return "allow";
+  }
+  if (hasDeny) {
+    return "deny";
+  }
+  if (!hasDeny && entries.every((entry) => entry.effect === entries[0]?.effect) && entries[0]?.resource === "*") {
+    return entries[0]?.effect;
+  }
+  return undefined;
+}
+
+export function v1WebfetchCollapseWarnings(
+  rules: Array<{ action: string; resource: string; effect: string }>,
+  written: unknown,
+): string[] {
+  const webfetch = rules.filter((rule) => rule.action === "webfetch" || rule.action === "WebFetch");
+  const warnings: string[] = [];
+  if (written === "deny") {
+    for (const rule of webfetch.filter((entry) => entry.effect === "allow")) {
+      warnings.push(
+        `Dropped webfetch allow ${rule.resource} because OpenCode V1 webfetch cannot keep per-URL allows when a deny is present.`,
+      );
+    }
+  }
+  if (written === "allow") {
+    for (const rule of webfetch.filter((entry) => entry.effect === "deny")) {
+      warnings.push(`Kept existing webfetch allow; OpenCode V1 cannot express webfetch deny ${rule.resource}.`);
+    }
+  }
+  return warnings;
 }
 
 function remapPermissionAction(action: string, version: OpenCodeVersion): string {

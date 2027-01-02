@@ -19,6 +19,7 @@ import { startWatch, watchHarness } from "./engine/watch.js";
 import { syncWorktrees } from "./engine/worktree.js";
 import { verifyProject } from "./engine/verify.js";
 import { isDirectory } from "./fsutil.js";
+import { summarizeEnforcement } from "./permissions/enforce.js";
 import { resolveWorkspace } from "./engine/workspace.js";
 import { readSchemaText, writeSchema } from "./schema.js";
 import { formatDiffs, formatFindings, formatPlan, formatScan, jsonDump } from "./report.js";
@@ -66,7 +67,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .showHelpAfterError()
     .addHelpText(
       "after",
-      "\nExit codes:\n  0  success\n  1  runtime error, verify failure, or scan found [error]-level lint findings\n  2  invalid CLI usage\n  3  scan --strict found warnings\n",
+      "\nExit codes:\n  0  success\n  1  runtime error, verify failure, or scan found [error]-level lint findings\n  2  invalid CLI usage\n  3  --strict found warnings, or a deny rule is PARTIAL or UNENFORCED\n",
     );
 
   program
@@ -127,6 +128,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--resolved", "print the resolved rigswap.yaml after extends")
     .option("--offline", "resolve extends from local files and cache only")
     .option("--rewrite-tools", "rewrite harness-specific tool names in planned target files")
+    .option("--strict", "exit 3 when any deny rule is PARTIAL or UNENFORCED")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       if (flags.resolved) {
@@ -143,7 +145,9 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write(formatPlan(plan));
         process.stdout.write("\n");
         process.stdout.write(formatDiffs(diffs));
+        writeEnforcement(plan.enforcement, false);
       }
+      applyStrictEnforcement(plan.enforcement, Boolean(flags.strict));
     });
 
   program
@@ -189,6 +193,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--yes", "apply without prompting")
     .option("--rewrite-tools", "rewrite harness-specific tool names in generated target files")
     .option("--force", "overwrite generated files that were edited after the last write")
+    .option("--strict", "exit 3 when any deny rule is PARTIAL or UNENFORCED")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       if (!flags.dryRun && !flags.yes) {
@@ -202,7 +207,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         force: Boolean(flags.force),
       });
       if (flags.json) {
-        process.stdout.write(jsonDump(result));
+        process.stdout.write(jsonDump({ ...result, enforcement: plan.enforcement ?? [] }));
       } else if (result.dryRun) {
         writeSkippedSources(plan.skippedSourceFiles);
         process.stdout.write(`Dry run: ${result.written.length} file(s) would change.\n`);
@@ -236,6 +241,8 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write(formatFindings(plan.findings));
       }
       writeRewriteWarnings(plan, Boolean(flags.rewriteTools), Boolean(flags.json));
+      writeEnforcement(plan.enforcement, Boolean(flags.json));
+      applyStrictEnforcement(plan.enforcement, Boolean(flags.strict));
     });
 
   program
@@ -246,6 +253,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--global", "operate on the user-level machine rig")
     .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--offline", "resolve extends from local files and cache only")
+    .option("--strict", "exit 3 when any deny rule is PARTIAL or UNENFORCED")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       const result = await verifyProject(targetPath, {
@@ -260,11 +268,16 @@ export async function runCli(argv = process.argv): Promise<number> {
         if (result.findings.length > 0) {
           process.stdout.write(formatFindings(result.findings));
         }
+        writeEnforcement(result.enforcement, false);
       } else {
         process.stdout.write("Verify failed.\n");
         process.stdout.write(formatFindings(result.findings));
+        writeEnforcement(result.enforcement, false);
       }
       process.exitCode = result.ok ? 0 : 1;
+      if (result.ok) {
+        applyStrictEnforcement(result.enforcement, Boolean(flags.strict));
+      }
     });
 
   program
@@ -384,6 +397,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--worktrees", "sync the canonical harness into every git worktree")
     .option("--rewrite-tools", "rewrite harness-specific tool names in generated target files")
     .option("--force", "overwrite generated files that were edited after the last write")
+    .option("--opencode-version <version>", "auto | v1 | v2", "auto")
+    .option("--strict", "exit 3 when any deny rule is PARTIAL or UNENFORCED")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags & { plan?: boolean }) => {
       const dryRun = Boolean(flags.dryRun || flags.plan);
@@ -412,6 +427,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         offline: Boolean(flags.offline),
         rewriteTools: Boolean(flags.rewriteTools),
         force: Boolean(flags.force),
+        opencodeVersion: parseOpenCodeVersionFlag(flags.opencodeVersion),
       });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
@@ -429,6 +445,8 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (!flags.json && result.findings.length > 0) {
         process.stdout.write(formatFindings(result.findings));
       }
+      writeEnforcement(result.enforcement, Boolean(flags.json));
+      applyStrictEnforcement(result.enforcement, Boolean(flags.strict));
     });
 
   program
@@ -653,6 +671,7 @@ export async function runCli(argv = process.argv): Promise<number> {
   } catch (error) {
     if (error instanceof UsageError) {
       process.stderr.write(`${error.message}\n`);
+      process.exitCode = 2;
       return 2;
     }
     const message = error instanceof Error ? error.message : String(error);
@@ -668,9 +687,11 @@ export async function runCli(argv = process.argv): Promise<number> {
       (error instanceof Error && "code" in error && String((error as { code?: string }).code).startsWith("commander."))
     ) {
       process.stderr.write(`${message}\n`);
+      process.exitCode = 2;
       return 2;
     }
     process.stderr.write(`${message}\n`);
+    process.exitCode = 1;
     return 1;
   }
 }
@@ -692,6 +713,10 @@ async function planFromFlags(targetPath: string, flags: SharedFlags) {
   await assertProjectDirectory(scanRoot);
   const scan = await scanProject(scanRoot, scope, workspace.homeDir, parseFrom(flags.from));
   refuseMalformedSources(scan.findings);
+  refuseInvalidPermissions(scan.findings);
+  if (scan.ir.artifacts.length === 0 && scan.ir.instructions.length === 0) {
+    throw new Error(`No source rig found in ${path.resolve(scanRoot)}. Try \`rigswap demo\` to run the bundled sandbox.`);
+  }
   let plan = await planMigration(scan, planOptions(flags));
   if (workspace.global || scope === "global") {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
@@ -778,6 +803,43 @@ function refuseMalformedSources(findings: Array<{ id: string; severity: string; 
   }
 }
 
+function writeEnforcement(
+  enforcement: Array<{ rule: string; effect?: string; target: string; status: string; note: string; unblocked: string[] }> | undefined,
+  json: boolean,
+): void {
+  if (json) {
+    return;
+  }
+  process.stdout.write(summarizeEnforcement((enforcement ?? []).map((item) => ({
+    rule: item.rule,
+    effect: item.effect === "allow" || item.effect === "ask" || item.effect === "deny" ? item.effect : "deny",
+    target: item.target as "opencode",
+    status: item.status as "ENFORCED",
+    unblocked: item.unblocked,
+    note: item.note,
+  }))));
+}
+
+function applyStrictEnforcement(
+  enforcement: Array<{ effect?: string; status: string }> | undefined,
+  strict: boolean,
+): void {
+  if (!strict) {
+    return;
+  }
+  const denies = (enforcement ?? []).filter((item) => (item.effect ?? "deny") === "deny" && item.status !== "ENFORCED");
+  if (denies.length > 0) {
+    process.exitCode = 3;
+  }
+}
+
+function refuseInvalidPermissions(findings: Array<{ id: string; severity: string; path: string; message: string }>): void {
+  const errors = findings.filter((finding) => finding.severity === "error" && finding.id === "invalid-permissions");
+  if (errors.length > 0) {
+    throw new Error(errors.map((finding) => `${finding.path}: ${finding.message}`).join("\n"));
+  }
+}
+
 function leftoverGeneratedToolHits(plan: Awaited<ReturnType<typeof planMigration>>): Array<{ path: string; line?: number; message: string }> {
   const leftover: Array<{ path: string; line?: number; message: string }> = [];
   for (const file of plan.files) {
@@ -837,6 +899,7 @@ function summarizePlan(plan: Awaited<ReturnType<typeof planMigration>>) {
       reason: file.reason,
     })),
     findings: plan.findings,
+    enforcement: plan.enforcement,
     opencodeVersion: plan.opencodeVersion,
     sources: plan.sources,
     skippedSourceFiles: plan.skippedSourceFiles,

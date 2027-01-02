@@ -16,7 +16,7 @@ export function parseCodexPrefixRules(source: string): CodexPrefixRule[] {
   const rules: CodexPrefixRule[] = [];
   const blocks = source.split(/prefix_rule\s*\(/).slice(1);
   for (const block of blocks) {
-    const patternMatch = block.match(/pattern\s*=\s*(\[[\s\S]*?\])/);
+    const patternMatch = block.match(/pattern\s*=\s*(\[(?:[^\[\]]|\[[^\[\]]*\])*\])/);
     const decisionMatch = block.match(/decision\s*=\s*"([^"]+)"/);
     if (!patternMatch?.[1]) {
       continue;
@@ -135,8 +135,22 @@ function parsePatternLiteral(literal: string): Array<string | string[]> {
     }
     return parsed.map((item) => (Array.isArray(item) ? item.map(String) : String(item)));
   } catch {
-    return [];
+    return parsePatternFallback(literal);
   }
+}
+
+function parsePatternFallback(literal: string): Array<string | string[]> {
+  const inner = literal.trim().replace(/^\[/, "").replace(/\]$/, "");
+  const tokens: Array<string | string[]> = [];
+  const parts = inner.match(/"[^"]*"|'[^']*'|\[[^\]]*\]/g) ?? [];
+  for (const part of parts) {
+    if (part.startsWith("[")) {
+      tokens.push((part.match(/"[^"]*"|'[^']*'/g) ?? []).map((item) => item.slice(1, -1)));
+    } else {
+      tokens.push(part.slice(1, -1));
+    }
+  }
+  return tokens;
 }
 
 function renderPatternToken(token: string | string[]): string {

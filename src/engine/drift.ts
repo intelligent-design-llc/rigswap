@@ -44,6 +44,7 @@ export async function detectDrift(
   const state = await readSyncState(workspace.root);
   const scan = await scanFromManifest(workspace.root, loaded.resolved, workspace.homeDir, {
     manifestPath: workspace.manifestPath,
+    scope: workspace.global ? "global" : workspace.scanScope,
   });
   let plan = await planMigration(scan, {
     preset: loaded.resolved.preset,
@@ -56,6 +57,7 @@ export async function detectDrift(
       "local-fast": loaded.resolved.models["local-fast"],
     },
   });
+  plan = { ...plan, homeDir: workspace.homeDir };
   if (workspace.global) {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
     plan = { ...plan, files: await mergeExistingManagedMarkdown(plan.files) };

@@ -35,6 +35,8 @@ export function mergeProjectIrs(parts: Array<{ source: SourceId; ir: ProjectIR }
     merged.permissions.allow.push(...part.ir.permissions.allow);
     merged.permissions.ask.push(...part.ir.permissions.ask);
     merged.permissions.deny.push(...part.ir.permissions.deny);
+    mergePermissionSet(merged.repoPermissions, part.ir.repoPermissions);
+    mergePermissionSet(merged.globalPermissions, part.ir.globalPermissions);
     if (part.ir.permissions.defaultMode && !merged.permissions.defaultMode) {
       merged.permissions.defaultMode = part.ir.permissions.defaultMode;
     }
@@ -71,6 +73,21 @@ export function mergeProjectIrs(parts: Array<{ source: SourceId; ir: ProjectIR }
   merged.parseFindings = findings;
   merged.artifacts = parts.length === 1 && first.source === "claude" ? first.ir.artifacts : buildGenericInventory(merged);
   return merged;
+}
+
+function mergePermissionSet(
+  target: ProjectIR["permissions"] | undefined,
+  source: ProjectIR["permissions"] | undefined,
+): void {
+  if (!target || !source) {
+    return;
+  }
+  target.allow.push(...source.allow);
+  target.ask.push(...source.ask);
+  target.deny.push(...source.deny);
+  if (source.defaultMode && !target.defaultMode) {
+    target.defaultMode = source.defaultMode;
+  }
 }
 
 function mergeInstructions(

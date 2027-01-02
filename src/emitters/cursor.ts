@@ -104,6 +104,25 @@ export function emitCursor(ir: ProjectIR): CursorEmission {
     });
   }
 
+  if (ir.permissions.deny.length + ir.permissions.allow.length > 0) {
+    files.push(
+      planned(
+        ir,
+        ".cursor/cli.json",
+        `${JSON.stringify({ permissions: { allow: ir.permissions.allow, deny: ir.permissions.deny } }, null, 2)}\n`,
+        "partial",
+        "permission sources",
+        "Cursor CLI permissions",
+      ),
+    );
+    items.push({
+      source: "permission sources",
+      destination: ".cursor/cli.json",
+      fidelity: "partial",
+      notes: "Claude permission rules mapped to Cursor CLI permission tokens where the syntax overlaps.",
+    });
+  }
+
   if (ir.mcpServers.length > 0) {
     const mcpServers: Record<string, unknown> = {};
     for (const server of ir.mcpServers) {

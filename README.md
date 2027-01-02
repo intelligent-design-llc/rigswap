@@ -8,7 +8,7 @@ Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/M
 
 ## Quickstart
 
-![rigswap v0.8.4 demo](docs/rigswap-demo.gif)
+![rigswap v0.9.0 demo](docs/rigswap-demo.gif)
 
 ```bash
 npx rigswap demo
@@ -46,13 +46,13 @@ npx rigswap rollback --all --yes
 | Command | What it does |
 |---|---|
 | `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or a CSV, `--target` / `--targets` to lint tool names against specific harnesses. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
-| `rigswap plan [path]` | Deterministic file plan and unified diff. `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--rewrite-tools`, `--scope`, `--global`, `--home`, `--json` |
+| `rigswap plan [path]` | Deterministic file plan and unified diff. `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--rewrite-tools`, `--scope`, `--global`, `--home`, `--strict`, `--json` |
 | `rigswap diff [path]` | Unified diff of planned changes. `--from`, `--opencode-version`, `--rewrite-tools`, `--scope`, `--global`, `--home`, `--json` |
-| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--global`, `--home`, `--opencode-version`, `--rewrite-tools`, `--json` |
-| `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks emitted files for plaintext secrets and leftover harness tool names (including OpenCode and Codex skills/commands), validates Cursor / Aider / Windsurf MCP configs, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH. `--json`, `--global`, `--home` |
+| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--global`, `--home`, `--opencode-version`, `--rewrite-tools`, `--strict`, `--json` |
+| `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks emitted files for plaintext secrets and leftover harness tool names (including OpenCode and Codex skills/commands), validates Cursor / Aider / Windsurf MCP configs, recomputes permission enforcement from current sources and target files, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH. `--json`, `--scope`, `--global`, `--home`, `--strict`, `--opencode-version` |
 | `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. Refuses if generated files were edited after migration unless `--force` is passed. `--yes` / `-y` are accepted, `--path`, `--global`, `--home`, `--all`, `--remove-manifest`, `--json` |
 | `rigswap init [path]` | Scan existing rigs (`--from auto` by default) and write canonical `rigswap.yaml`. `--yes`, `--force`, `--backend`, `--preset`, `--target` / `--targets`, `--global`, `--home`, `--json` |
-| `rigswap sync [path]` | Regenerate enabled targets from `rigswap.yaml`, snapshot overwritten files, and record SHA-256 checksums in `.rigswap/state.json`. `--dry-run` / `--plan`, `--yes`, `--worktrees`, `--rewrite-tools`, `--global`, `--home`, `--json` |
+| `rigswap sync [path]` | Regenerate enabled targets from `rigswap.yaml`, snapshot overwritten files, and record SHA-256 checksums in `.rigswap/state.json`. `--dry-run` / `--plan`, `--yes`, `--worktrees`, `--rewrite-tools`, `--opencode-version`, `--scope`, `--global`, `--home`, `--strict`, `--json`. `--global` writes only user-level targets and requires `~/.rigswap/rigswap.yaml`. |
 | `rigswap drift [path]` | Compare managed files with `.rigswap/state.json` and `rigswap.yaml`. Reports `in-sync`, `modified`, `missing`, or `stale`. `--json`, `--global`, `--home`. Exits `1` on drift. |
 | `rigswap doctor [path]` | Report harness CLIs on PATH and env-var names referenced by the manifest (set vs missing). `--live` probes `/v1/models` with Ollama `/api/tags` fallback. `--backend`, `--endpoint`, `--timeout`, `--apply`, `--json` |
 | `rigswap wizard [path]` | Interactive TTY flow: detect sources, choose preset/backend, optional live probe, preview, write `rigswap.yaml`, and sync |
@@ -106,14 +106,20 @@ npx rigswap sync --global --yes
 npx rigswap migrate --global --yes
 ```
 
-`--global` or `--scope user` stores the harness in `~/.rigswap/` and reads/writes user-level configs such as `~/.claude/`, `~/.codex/config.toml`, `~/.codex/AGENTS.md`, `~/.config/opencode/`, `~/.config/goose/`, and `~/.continue/`. Override the home directory with `--home <dir>` or `RIGSWAP_HOME`.
+`--global` or `--scope user` stores the harness in `~/.rigswap/` and reads/writes user-level configs such as `~/.claude/`, `~/.codex/config.toml`, `~/.codex/AGENTS.md`, `~/.config/opencode/`, `~/.config/goose/`, and `~/.continue/`. Override the home directory with `--home <dir>` or `RIGSWAP_HOME`. `--global` never writes project files. `sync --global` requires a user-level `rigswap.yaml` from `init --global`.
+
+## Permission enforcement
+
+`plan`, `migrate`, `sync`, and `verify` classify each Claude permission rule per target as `ENFORCED`, `PARTIAL`, or `UNENFORCED`. A deny is `ENFORCED` only when the target matcher covers the Claude rule and the matching entry is present in the current target file. `--strict` still writes files and only sets the exit code: it exits `3` when any deny is not `ENFORCED`. `--json` includes the same summary.
+
+OpenCode V1 `webfetch` accepts only a single action. If any webfetch deny is present and V1 cannot express per-URL rules, rigswap writes `"webfetch": "deny"` and labels a domain-specific deny `PARTIAL`. Per-URL webfetch allows dropped by that fail-safe deny are named in a warning. An existing global `"webfetch": "allow"` is kept; the domain deny is then labeled `UNENFORCED` because V1 cannot express it.
 
 ## CI
 
 Use the composite GitHub Action:
 
 ```yaml
-- uses: intelligent-design-llc/rigswap@v0.8.4
+- uses: intelligent-design-llc/rigswap@v0.9.0
   with:
     working-directory: .
     verify: "true"

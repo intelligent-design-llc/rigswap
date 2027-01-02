@@ -7,7 +7,7 @@ import { codexPrefixMatches, parseCodexPrefixRules } from "../src/codex-rules.js
 import { pathExists } from "../src/fsutil.js";
 import { rewriteToolNames } from "../src/tool-names.js";
 import { VERSION } from "../src/version.js";
-import { cleanupDir } from "./helpers.js";
+import { cleanupDir, packageVersion } from "./helpers.js";
 
 const dirs: string[] = [];
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0x01, 0x02]);
@@ -20,7 +20,7 @@ afterEach(async () => {
   }
 });
 
-describe("v0.8.4 QA repros", () => {
+describe("v0.8.5 QA repros", () => {
   it("1. Codex :* deny rules match real commands under execpolicy prefix semantics", async () => {
     const root = await project();
     await mkdir(path.join(root, ".claude"), { recursive: true });
@@ -205,14 +205,15 @@ describe("v0.8.4 QA repros", () => {
     expect((await capture(["sync", root, "--yes"])).code).toBe(0);
     const agentsPath = path.join(root, "AGENTS.md");
     await writeFile(agentsPath, (await readFile(agentsPath, "utf8")).replace("# Demo", "# Demo edited"));
-    expect((await capture(["pull", root, "--yes"])).code).toBe(0);
-    const synced = await capture(["sync", root, "--yes"]);
-    expect(synced.code, synced.stderr || synced.stdout).toBe(0);
     const snapshot = await snapshotTree(root);
     const refused = await capture(["rollback", "--path", root, "--all", "--yes", "--remove-manifest"]);
     expect(refused.code).toBe(1);
     expect(refused.stdout + refused.stderr).toMatch(/force|edited|drift/i);
     expect(await snapshotTree(root)).toEqual(snapshot);
+    expect((await capture(["pull", root, "--yes"])).code).toBe(0);
+    expect((await capture(["sync", root, "--yes"])).code).toBe(0);
+    const rolled = await capture(["rollback", "--path", root, "--all", "--yes"]);
+    expect(rolled.code, rolled.stderr || rolled.stdout).toBe(0);
   });
 
   it("10. migrate and sync refuse to overwrite manual edits without --force", async () => {
@@ -387,8 +388,8 @@ describe("v0.8.4 QA repros", () => {
     expect(`${opencode}\n${agents}\n${planned.stdout}`).toMatch(/rm|deny|disabled|docs/i);
   });
 
-  it("reports version 0.8.4", () => {
-    expect(VERSION).toBe("0.8.4");
+  it("reports version 0.9.0", async () => {
+    expect(VERSION).toBe(await packageVersion());
   });
 });
 

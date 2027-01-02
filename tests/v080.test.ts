@@ -9,7 +9,7 @@ import { scanProject } from "../src/engine/scan.js";
 import { verifyProject } from "../src/engine/verify.js";
 import { findToolNameHits, rewriteToolNames } from "../src/tool-names.js";
 import { VERSION } from "../src/version.js";
-import { cleanupDir } from "./helpers.js";
+import { cleanupDir, packageVersion } from "./helpers.js";
 import { pathExists } from "../src/fsutil.js";
 
 const dirs: string[] = [];
@@ -258,7 +258,7 @@ describe("v0.8.0 instruction-file coexistence", () => {
 
 describe("v0.8.0 CLI and version", () => {
   it("reports the new version and scan --json includes tool and coexistence fields", async () => {
-    expect(VERSION).toBe("0.8.4");
+    expect(VERSION).toBe(await packageVersion());
     const root = await writeClaudeSkillRepo("Use AskUserQuestion.\n");
     await writeFile(path.join(root, "AGENTS.md"), "# Portable\n");
     const result = await capture(["scan", root, "--json", "--target", "codex"]);
