@@ -282,4 +282,58 @@ export const reproImpl = {
     if (s3 !== s4) f.push('second sync changed files: ' + L.snapshotDiff(s3, s4).join(', '));
     return fail(f);
   },
+  'FQA-1'() {
+    const f = [];
+    const existing = { permissions: [
+      { action: 'webfetch', resource: 'https://good.example/*', effect: 'allow' },
+      { action: 'webfetch', resource: 'https://bad.example/*', effect: 'deny' },
+    ] };
+    for (const scope of ['default', 'global', 'all']) for (const ver of ['v1', 'auto']) {
+      const c = L.mkCase();
+      L.write(c.project, 'CLAUDE.md', '# Demo\n');
+      L.write(c.project, '.claude/settings.json', { permissions: { deny: ['Read(secrets/**)'] } });
+      L.write(c.home, '.claude/CLAUDE.md', '# Global\n');
+      L.write(c.home, '.claude/settings.json', { permissions: { deny: ['Read(.env)'] } });
+      if (scope !== 'global') L.write(c.project, 'opencode.json', existing);
+      if (scope !== 'default') L.write(c.home, '.config/opencode/opencode.json', existing);
+      const args = ['migrate', '.', '--from', 'claude', '--target', 'opencode', '--yes', ...L.scopeArgs(scope, c)];
+      if (ver !== 'auto') args.push('--opencode-version', ver);
+      const m = L.rigswap(args, c);
+      const targets = [];
+      if (scope !== 'global') targets.push(['project', L.json(c.project, 'opencode.json'), path.join(c.project, 'opencode.json'), c.project]);
+      if (scope !== 'default') targets.push(['user', L.json(c.home, '.config/opencode/opencode.json'), path.join(c.home, '.config/opencode/opencode.json'), c.home]);
+      for (const [name, j, file, cwd] of targets) {
+        if (j?.permission?.webfetch !== 'deny') f.push(scope + '/' + ver + ' ' + name + ': webfetch deny lost, got ' + JSON.stringify(j?.permission?.webfetch));
+        if (j?.permission && typeof j.permission.webfetch === 'object') f.push(scope + '/' + ver + ' ' + name + ': webfetch object emitted');
+        const dbg = L.opencodeDebug(file, cwd, c.home);
+        if (!dbg.skipped && !dbg.ok) f.push(scope + '/' + ver + ' ' + name + ': opencode rejected config: ' + dbg.out);
+      }
+      if (!/Dropped webfetch allow https:\/\/good\.example\/\*/.test(m.out)) f.push(scope + '/' + ver + ': missing dropped-allow warning');
+    }
+    return fail(f);
+  },
+  'FQA-2'(c) {
+    L.write(c.project, 'CLAUDE.md', '# Demo\n');
+    L.write(c.project, '.claude/settings.json', { permissions: { deny: ['WebFetch(domain:evil.example)'] } });
+    L.write(c.project, 'opencode.json', { permission: { webfetch: 'allow' } });
+    const m = L.rigswap(['migrate', '.', '--from', 'claude', '--target', 'opencode', '--opencode-version', 'v1', '--yes'], c);
+    const j = L.json(c.project, 'opencode.json');
+    const v = L.rigswap(['verify', '.', '--opencode-version', 'v1', '--strict'], c);
+    return fail(
+      j?.permission?.webfetch !== 'allow' && 'existing webfetch allow was overridden',
+      label(m.out, 'opencode', 'WebFetch(domain:evil.example)') !== 'UNENFORCED' && 'domain deny not labeled UNENFORCED',
+      !/existing webfetch: allow kept; V1 can't express a domain deny/.test(m.out) && 'missing accurate unenforced message',
+      v.rc !== 3 && 'verify --strict rc=' + v.rc,
+    );
+  },
+  'FQA-3'(c) {
+    const started = Date.now();
+    const r = L.rigswap(['demo', '--dir', path.join(c.dir, 'demo')], c, { cwd: c.dir });
+    const elapsed = Date.now() - started;
+    return fail(
+      r.rc !== 0 && 'demo rc=' + r.rc + ' ' + r.out.slice(0, 200),
+      elapsed > 60000 && 'demo took ' + elapsed + 'ms',
+      !/Verify passed|Sandbox is ready/.test(r.out) && 'demo produced no completion output',
+    );
+  },
 };

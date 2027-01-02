@@ -74,4 +74,7 @@ export const REPROS = [
   { id: 'HOME-1', title: 'Default repo scope writes nothing under HOME' },
   { id: 'RB-1', title: 'Rollback restores project and HOME exactly for default, --global and --scope all' },
   { id: 'IDEM-1', title: 'Repeated migrate and sync are idempotent' },
+  { id: 'FQA-1', title: 'V2 to V1 conversion keeps a webfetch deny when a webfetch allow is also present', needs: ['opencode'] },
+  { id: 'FQA-2', title: 'Existing V1 webfetch allow is kept and a migrated domain deny is UNENFORCED' },
+  { id: 'FQA-3', title: 'rigswap demo finishes with real OpenCode on PATH', needs: ['opencode'] },
 ];

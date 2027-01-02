@@ -91,7 +91,7 @@ export const hasRule = (rules, r) => rules.some(x => x.action === r.action && x.
 // Real OpenCode validation. OPENCODE_CONFIG pins the file under test; HOME isolates the user config.
 export function opencodeDebug(file, cwd, home) {
   if (!OPENCODE) return { skipped: true };
-  const r = spawnSync(OPENCODE, ['debug', 'config'], { cwd, env: { ...process.env, HOME: home, OPENCODE_CONFIG: file }, encoding: 'utf8', timeout: 60000 });
+  const r = spawnSync(OPENCODE, ['debug', 'config', '--pure'], { cwd, env: { ...process.env, HOME: home, OPENCODE_CONFIG: file }, encoding: 'utf8', timeout: 15000 });
   const out = ((r.stdout || '') + (r.stderr || '')).replace(/\x1b\[[0-9;]*m/g, '');
   const bad = r.status !== 0 || /Configuration is invalid|Error:/.test(out);
   return { ok: !bad, out: out.split('\n').filter(l => /invalid|↳|not supported|Error/.test(l)).slice(0, 3).join(' | ').slice(0, 300) };

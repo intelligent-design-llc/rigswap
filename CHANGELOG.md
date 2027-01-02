@@ -2,11 +2,13 @@
 
 ## 0.9.0
 
-- Classify each permission rule per target as ENFORCED, PARTIAL, or UNENFORCED. Print that summary during migrate, sync, plan, and verify, include it in `--json`, and exit 3 from `--strict` when any deny is not ENFORCED.
-- Keep existing OpenCode V1 and V2 deny and allow rules across dialect conversion, order denies after allows, and update previously generated MCP servers and permissions on sync.
+- Classify each permission rule per target as ENFORCED, PARTIAL, or UNENFORCED. Print that summary during migrate, sync, plan, and verify, include it in `--json`, and exit 3 from `--strict` when any deny is not ENFORCED. `--strict` still writes files and only sets the exit code.
+- Keep existing OpenCode deny rules across dialect conversion, order denies after allows, and update previously generated MCP servers and permissions on sync. V1 webfetch is a single action, so a per-URL allow can be dropped with a warning when a deny must be preserved; an explicit global webfetch allow is kept.
 - Carry the OpenCode dialect as an explicit field on every planned OpenCode file so `--scope all --opencode-version v1` writes V1 project, user-level, and subagent configs.
 - Merge existing OpenCode user, project, and subagent permission files before rewriting them, including `--global` writes to `~/.config/opencode/opencode.json`.
-- Never emit an OpenCode V1 `webfetch` object. Domain-specific denies become `"webfetch": "deny"` when no webfetch allow exists and are labeled PARTIAL; otherwise the rule is omitted and labeled UNENFORCED.
+- Never emit an OpenCode V1 `webfetch` object. If any webfetch deny is present, V1 writes `"webfetch": "deny"` unless an explicit global webfetch allow is already set. Domain-specific denies are labeled PARTIAL when broadened, or UNENFORCED when a global allow is kept.
+- Run OpenCode validation with plugins disabled and a hard timeout that escalates to SIGKILL, and report a timeout as a warning so `rigswap demo` cannot hang.
+- Make `plan` in an empty directory suggest `rigswap demo`.
 - Preserve project and user scoped permission sets when Claude and Codex sources are merged, so `sync --scope all` keeps project denies.
 - Require `verify` to find the matching deny in the current target file before labeling a rule ENFORCED.
 - Restrict `--global` to user-level targets. `sync --global` no longer falls back to a project `rigswap.yaml`.

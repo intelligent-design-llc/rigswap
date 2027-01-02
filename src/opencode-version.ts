@@ -1,11 +1,8 @@
-import { execFile, type ExecFileOptions } from "node:child_process";
+import { spawn, type ExecFileOptions } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import type { OpenCodeVersion, OpenCodeVersionRequest } from "./types.js";
-
-const execFileAsync = promisify(execFile);
 
 export interface OpenCodeDetection {
   requested: OpenCodeVersionRequest;
@@ -89,12 +86,107 @@ export async function runBinary(
   args: string[],
   options: ExecFileOptions = {},
 ): Promise<{ stdout: string; stderr: string }> {
-  const result = await execFileAsync(binaryPath, args, {
-    ...options,
-    windowsHide: true,
-    ...(process.platform === "win32" && /\.(cmd|bat)$/i.test(binaryPath) ? { shell: true } : {}),
+  const timeoutMs = typeof options.timeout === "number" ? options.timeout : undefined;
+  const useShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(binaryPath);
+  return await new Promise((resolve, reject) => {
+    const child = spawn(binaryPath, args, {
+      cwd: options.cwd,
+      env: options.env,
+      windowsHide: true,
+      detached: process.platform !== "win32",
+      shell: useShell,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve({ stdout, stderr });
+    };
+    const timer =
+      timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            killProcessTree(child.pid);
+          }, timeoutMs);
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      stdout += String(chunk);
+    });
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      stderr += String(chunk);
+    });
+    child.on("error", (error) => {
+      finish(error);
+    });
+    child.on("close", (code) => {
+      if (timedOut) {
+        const error = new Error(`timed out after ${timeoutMs}ms`) as Error & {
+          code?: string;
+          stdout?: string;
+          stderr?: string;
+        };
+        error.code = "ETIMEDOUT";
+        error.stdout = stdout;
+        error.stderr = stderr;
+        finish(error);
+        return;
+      }
+      if (code !== 0) {
+        const error = new Error(stderr.trim() || stdout.trim() || `exited with code ${code ?? "unknown"}`) as Error & {
+          stdout?: string;
+          stderr?: string;
+        };
+        error.stdout = stdout;
+        error.stderr = stderr;
+        finish(error);
+        return;
+      }
+      finish();
+    });
   });
-  return { stdout: String(result.stdout), stderr: String(result.stderr) };
+}
+
+function killProcessTree(pid: number | undefined): void {
+  if (!pid) {
+    return;
+  }
+  if (process.platform === "win32") {
+    spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // Process already exited.
+    }
+  }
+  setTimeout(() => {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Process already exited.
+      }
+    }
+  }, 500).unref();
 }
 
 export function pathExtensions(platform = process.platform, pathext = process.env.PATHEXT): string[] {

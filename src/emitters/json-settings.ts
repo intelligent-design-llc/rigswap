@@ -1,5 +1,5 @@
 import { readTextIfExists } from "../fsutil.js";
-import { collapseV1Webfetch } from "../mappers.js";
+import { collapseV1Webfetch, v1WebfetchCollapseWarnings } from "../mappers.js";
 
 export interface JsonMergeResult {
   content: string;
@@ -36,6 +36,8 @@ export async function mergeJsonSettingsFileDetailed(
   const merged = deepMerge(existing, patch, warnings, "");
   return { content: `${JSON.stringify(merged, null, 2)}\n`, warnings };
 }
+
+export { v1WebfetchCollapseWarnings };
 
 export function normalizeOpenCodeConfig(
   config: Record<string, unknown>,

@@ -450,13 +450,38 @@ export function collapseV1Webfetch(
   }
   const hasAllow = entries.some((entry) => entry.effect === "allow");
   const hasDeny = entries.some((entry) => entry.effect === "deny");
-  if (hasDeny && !hasAllow) {
+  const hasGlobalAllow = entries.some((entry) => entry.effect === "allow" && entry.resource === "*");
+  if (hasDeny && hasGlobalAllow) {
+    return "allow";
+  }
+  if (hasDeny) {
     return "deny";
   }
   if (!hasDeny && entries.every((entry) => entry.effect === entries[0]?.effect) && entries[0]?.resource === "*") {
     return entries[0]?.effect;
   }
   return undefined;
+}
+
+export function v1WebfetchCollapseWarnings(
+  rules: Array<{ action: string; resource: string; effect: string }>,
+  written: unknown,
+): string[] {
+  const webfetch = rules.filter((rule) => rule.action === "webfetch" || rule.action === "WebFetch");
+  const warnings: string[] = [];
+  if (written === "deny") {
+    for (const rule of webfetch.filter((entry) => entry.effect === "allow")) {
+      warnings.push(
+        `Dropped webfetch allow ${rule.resource} because OpenCode V1 webfetch cannot keep per-URL allows when a deny is present.`,
+      );
+    }
+  }
+  if (written === "allow") {
+    for (const rule of webfetch.filter((entry) => entry.effect === "deny")) {
+      warnings.push(`Kept existing webfetch allow; OpenCode V1 cannot express webfetch deny ${rule.resource}.`);
+    }
+  }
+  return warnings;
 }
 
 function remapPermissionAction(action: string, version: OpenCodeVersion): string {

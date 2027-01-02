@@ -715,7 +715,7 @@ async function planFromFlags(targetPath: string, flags: SharedFlags) {
   refuseMalformedSources(scan.findings);
   refuseInvalidPermissions(scan.findings);
   if (scan.ir.artifacts.length === 0 && scan.ir.instructions.length === 0) {
-    throw new Error(`No source rig found in ${path.resolve(scanRoot)}.`);
+    throw new Error(`No source rig found in ${path.resolve(scanRoot)}. Try \`rigswap demo\` to run the bundled sandbox.`);
   }
   let plan = await planMigration(scan, planOptions(flags));
   if (workspace.global || scope === "global") {

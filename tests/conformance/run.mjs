@@ -171,6 +171,15 @@ for (const r of REPROS) {
 }
 
 const count = s => results.filter(r => r.status === s).length;
+const requireBinaries = process.env.RIGSWAP_REQUIRE_BINARIES === '1' || process.env.CI === 'true';
+if (requireBinaries && (!L.OPENCODE || !L.CODEX)) {
+  console.error('Conformance CI requires both opencode and codex on PATH.');
+  process.exit(1);
+}
+if (requireBinaries && count('SKIP')) {
+  console.error('Conformance CI does not allow skipped cases.');
+  process.exit(1);
+}
 console.log('\nTotal ' + results.length + ': ' + count('PASS') + ' pass, ' + count('FAIL') + ' fail, ' + count('SKIP') + ' skip');
 for (const g of ['oc-matrix', 'codex-matrix', 'path-matrix', 'repro']) {
   const rs = results.filter(r => r.group === g);

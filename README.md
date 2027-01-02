@@ -110,9 +110,9 @@ npx rigswap migrate --global --yes
 
 ## Permission enforcement
 
-`plan`, `migrate`, `sync`, and `verify` classify each Claude permission rule per target as `ENFORCED`, `PARTIAL`, or `UNENFORCED`. A deny is `ENFORCED` only when the target matcher covers the Claude rule and the matching entry is present in the current target file. `--strict` exits `3` when any deny is not `ENFORCED`. `--json` includes the same summary.
+`plan`, `migrate`, `sync`, and `verify` classify each Claude permission rule per target as `ENFORCED`, `PARTIAL`, or `UNENFORCED`. A deny is `ENFORCED` only when the target matcher covers the Claude rule and the matching entry is present in the current target file. `--strict` still writes files and only sets the exit code: it exits `3` when any deny is not `ENFORCED`. `--json` includes the same summary.
 
-OpenCode V1 `webfetch` accepts only a single action. A domain-specific `WebFetch` deny is written as `"webfetch": "deny"` when no webfetch allow exists and labeled `PARTIAL`. If a webfetch allow is present, the domain rule is omitted and labeled `UNENFORCED`.
+OpenCode V1 `webfetch` accepts only a single action. If any webfetch deny is present and V1 cannot express per-URL rules, rigswap writes `"webfetch": "deny"` and labels a domain-specific deny `PARTIAL`. Per-URL webfetch allows dropped by that fail-safe deny are named in a warning. An existing global `"webfetch": "allow"` is kept; the domain deny is then labeled `UNENFORCED` because V1 cannot express it.
 
 ## CI
 

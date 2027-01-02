@@ -8,7 +8,12 @@ import { emitCursor } from "../emitters/cursor.js";
 import { emitAmp } from "../emitters/amp.js";
 import { emitGoose } from "../emitters/goose.js";
 import { emitLiteLLM } from "../emitters/litellm.js";
-import { collectOpenCodePermissionRules, mergeJsonSettingsFileDetailed, normalizeOpenCodeConfig } from "../emitters/json-settings.js";
+import {
+  collectOpenCodePermissionRules,
+  mergeJsonSettingsFileDetailed,
+  normalizeOpenCodeConfig,
+  v1WebfetchCollapseWarnings,
+} from "../emitters/json-settings.js";
 import { parseFrontmatter, stringifyFrontmatter } from "../frontmatter.js";
 import { relocatePlanForGlobal } from "./global-paths.js";
 import {
@@ -213,6 +218,7 @@ export async function planMigration(
       );
     }
   }
+  enforcement = reclassifyV1Webfetch(enforcement, plannedFiles, detection.version);
   enforcement = requireEmittedDenies(enforcement, plannedFiles, scan.ir);
   findings.push(...enforcementFindings(enforcement));
   for (const warning of mergeWarnings) {
@@ -367,6 +373,7 @@ async function mergeExistingJsonConfigs(
     if (path.basename(file.path) === "opencode.json") {
       const parsed = JSON.parse(content) as Record<string, unknown>;
       const version = file.opencodeVersion ?? fallbackVersion;
+      const beforeRules = collectOpenCodePermissionRules(parsed);
       const normalized = normalizeOpenCodeConfig(parsed, version);
       if (version === "v2" && Array.isArray(normalized.permissions)) {
         normalized.permissions = orderOpenCodePermissions(
@@ -376,6 +383,12 @@ async function mergeExistingJsonConfigs(
       }
       if (version === "v1") {
         reportDroppedAllows(generated, normalized, mergeWarnings);
+        const permission = normalized.permission;
+        const written =
+          permission && typeof permission === "object" && !Array.isArray(permission)
+            ? (permission as { webfetch?: unknown }).webfetch
+            : undefined;
+        mergeWarnings.push(...v1WebfetchCollapseWarnings(beforeRules, written));
       }
       content = `${JSON.stringify(normalized, null, 2)}\n`;
     }
@@ -626,6 +639,77 @@ function requireEmittedDenies(
       note: "No deny entry was written to the target config.",
     };
   });
+}
+
+function reclassifyV1Webfetch(
+  results: EnforcementResult[],
+  files: PlannedFile[],
+  version: "v1" | "v2",
+): EnforcementResult[] {
+  if (version !== "v1") {
+    return results;
+  }
+  return results.map((item) => {
+    if (item.target !== "opencode") {
+      return item;
+    }
+    const parsed = parsePermissionRule(item.rule, item.effect);
+    if ((parsed.tool !== "WebFetch" && parsed.tool !== "webfetch") || !parsed.pattern || parsed.pattern === "*") {
+      return item;
+    }
+    const written = writtenWebfetchAction(files);
+    if (item.effect === "deny" && written === "deny") {
+      return {
+        ...item,
+        status: "PARTIAL",
+        unblocked: [],
+        note: "OpenCode V1 webfetch accepts only a single action, so this domain deny is broadened to webfetch deny.",
+      };
+    }
+    if (item.effect === "deny" && written === "allow") {
+      return {
+        ...item,
+        status: "UNENFORCED",
+        note: "existing webfetch: allow kept; V1 can't express a domain deny",
+      };
+    }
+    if (item.effect === "deny") {
+      return {
+        ...item,
+        status: "UNENFORCED",
+        note: "OpenCode V1 webfetch cannot express a domain-specific rule without emitting an invalid object.",
+      };
+    }
+    return item;
+  });
+}
+
+function writtenWebfetchAction(files: PlannedFile[]): string | undefined {
+  for (const file of files) {
+    if (!file.path.endsWith("opencode.json") && path.basename(file.path) !== "opencode.json") {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(file.content) as {
+        permission?: { webfetch?: unknown };
+        permissions?: Array<{ action?: string; effect?: string }>;
+      };
+      if (typeof parsed.permission?.webfetch === "string") {
+        return parsed.permission.webfetch;
+      }
+      const deny = parsed.permissions?.find((rule) => rule.action === "webfetch" && rule.effect === "deny");
+      if (deny) {
+        return "deny";
+      }
+      const allow = parsed.permissions?.find((rule) => rule.action === "webfetch" && rule.effect === "allow");
+      if (allow) {
+        return "allow";
+      }
+    } catch {
+      // Planned JSON is produced by rigswap.
+    }
+  }
+  return undefined;
 }
 
 export function denyWasEmitted(item: EnforcementResult, files: PlannedFile[], ir: ProjectIR): boolean {

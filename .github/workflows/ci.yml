@@ -39,6 +39,12 @@ jobs:
       - run: npm run build
       - name: Install real OpenCode and Codex CLIs
         run: npm install -g opencode-ai@1.19.6 @openai/codex@0.180.0
+      - name: Require OpenCode and Codex
+        run: |
+          command -v opencode
+          command -v codex
+          opencode --version
+          codex --version
       - name: Pack and install rigswap
         run: |
           npm pack
@@ -51,5 +57,6 @@ jobs:
           export OPENCODE_BIN="$(command -v opencode)"
           export CODEX_BIN="$(command -v codex)"
           export RIGSWAP_CONFORMANCE=1
+          export RIGSWAP_REQUIRE_BINARIES=1
           node tests/conformance/run.mjs --json "$RUNNER_TEMP/conformance-results.json"
           node -e 'const r=require(process.argv[1]); const c=s=>r.filter(x=>x.status===s).length; console.log("conformance "+r.length+": "+c("PASS")+" pass, "+c("FAIL")+" fail, "+c("SKIP")+" skip"); if (c("FAIL")) process.exit(1);' "$RUNNER_TEMP/conformance-results.json"

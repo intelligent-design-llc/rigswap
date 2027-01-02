@@ -460,7 +460,7 @@ async function verifyWithOpenCode(
     }
     const isolatedHome = await mkdtemp(path.join(os.tmpdir(), "rigswap-verify-home-"));
     try {
-      const { stdout, stderr } = await runBinary(detection.binary, ["debug", "config"], {
+      const { stdout, stderr } = await runBinary(detection.binary, ["debug", "config", "--pure"], {
         cwd: path.dirname(configPath),
         timeout: 8000,
         env: {
@@ -481,11 +481,16 @@ async function verifyWithOpenCode(
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      const timedOut =
+        (error instanceof Error && "code" in error && String((error as { code?: string }).code) === "ETIMEDOUT") ||
+        /timed out/i.test(message);
       findings.push({
         id: "opencode-debug-config",
-        severity: "error",
+        severity: timedOut ? "warning" : "error",
         path: configPath,
-        message: `OpenCode rejected ${path.basename(configPath)}: ${message}`,
+        message: timedOut
+          ? `OpenCode validation timed out for ${path.basename(configPath)}.`
+          : `OpenCode rejected ${path.basename(configPath)}: ${message}`,
       });
     } finally {
       await rm(isolatedHome, { recursive: true, force: true });

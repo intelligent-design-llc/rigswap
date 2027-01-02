@@ -157,6 +157,79 @@ describe("v0.9.0 round-6 hardening", () => {
     expect(await readOptional(path.join(root, "opencode.json"))).toBe(before);
   });
 
+  it("keeps a V2 webfetch deny when converting to V1 alongside a webfetch allow", async () => {
+    const { root, home } = await fixture(["Read(secrets/**)"]);
+    await writeFile(
+      path.join(root, "opencode.json"),
+      JSON.stringify({
+        permissions: [
+          { action: "webfetch", resource: "https://good.example/*", effect: "allow" },
+          { action: "webfetch", resource: "https://bad.example/*", effect: "deny" },
+        ],
+      }),
+    );
+    const migrated = await capture([
+      "migrate",
+      root,
+      "--from",
+      "claude",
+      "--target",
+      "opencode",
+      "--opencode-version",
+      "v1",
+      "--backend",
+      "ollama",
+      "--home",
+      home,
+      "--yes",
+    ]);
+    expect(migrated.code, migrated.stderr || migrated.stdout).toBe(0);
+    const config = JSON.parse(await readFile(path.join(root, "opencode.json"), "utf8")) as {
+      permission?: { webfetch?: unknown };
+    };
+    expect(config.permission?.webfetch).toBe("deny");
+    expect(migrated.stdout + migrated.stderr).toMatch(/Dropped webfetch allow https:\/\/good\.example\/\*/);
+  });
+
+  it("keeps an existing V1 webfetch allow and labels a migrated domain deny UNENFORCED", async () => {
+    const { root, home } = await fixture(["WebFetch(domain:evil.example)"]);
+    await writeFile(path.join(root, "opencode.json"), JSON.stringify({ permission: { webfetch: "allow" } }));
+    const migrated = await capture([
+      "migrate",
+      root,
+      "--from",
+      "claude",
+      "--target",
+      "opencode",
+      "--opencode-version",
+      "v1",
+      "--backend",
+      "ollama",
+      "--home",
+      home,
+      "--yes",
+    ]);
+    expect(migrated.code, migrated.stderr || migrated.stdout).toBe(0);
+    const config = JSON.parse(await readFile(path.join(root, "opencode.json"), "utf8")) as {
+      permission?: { webfetch?: unknown };
+    };
+    expect(config.permission?.webfetch).toBe("allow");
+    expect(migrated.stdout).toMatch(/\[UNENFORCED\] opencode deny WebFetch\(domain:evil.example\)/);
+    expect(migrated.stdout).toMatch(/existing webfetch: allow kept; V1 can't express a domain deny/);
+    const verified = await capture(["verify", root, "--home", home, "--opencode-version", "v1", "--strict"]);
+    expect(verified.code).toBe(3);
+  });
+
+  it("suggests rigswap demo when plan finds no source rig", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "rigswap-090-empty-"));
+    dirs.push(home);
+    const root = path.join(home, "empty");
+    await mkdir(root, { recursive: true });
+    const planned = await capture(["plan", root, "--home", home]);
+    expect(planned.code).not.toBe(0);
+    expect(planned.stderr + planned.stdout).toMatch(/rigswap demo/);
+  });
+
   it("reports the package.json version", async () => {
     expect(VERSION).toBe(await packageVersion());
     expect(VERSION).toBe("0.9.0");
