@@ -28,8 +28,11 @@ export async function writeManagedState(root: string, state: ManagedState): Prom
   await writeText(path.join(root, STATE_DIR, "managed.json"), `${JSON.stringify(state, null, 2)}\n`);
 }
 
-export async function mergeManagedOpenCode(absolutePath: string, generated: Record<string, unknown>): Promise<JsonMergeResult> {
-  const root = path.dirname(absolutePath);
+export async function mergeManagedOpenCode(
+  absolutePath: string,
+  generated: Record<string, unknown>,
+  root = path.dirname(absolutePath),
+): Promise<JsonMergeResult> {
   const managed = await readManagedState(root);
   const merged = await mergeJsonSettingsFileDetailed(absolutePath, generated);
   const parsed = JSON.parse(merged.content) as Record<string, unknown>;

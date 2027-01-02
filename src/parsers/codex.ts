@@ -178,13 +178,17 @@ async function collectCodexRules(ir: ProjectIR, rulesDir: string, _scope: "repo"
     protect(ir, file);
     const text = (await readTextIfExists(file)) ?? "";
     for (const rule of parseCodexPrefixRules(text)) {
-      const rendered = rule.pattern.map((token) => (Array.isArray(token) ? token.join("|") : token)).join(" ");
-      if (rule.decision === "forbidden") {
-        ir.permissions.deny.push(`Bash(${rendered})`);
-      } else if (rule.decision === "prompt") {
-        ir.permissions.ask.push(`Bash(${rendered})`);
-      } else {
-        ir.permissions.allow.push(`Bash(${rendered})`);
+      for (const rendered of expandCodexPattern(rule.pattern)) {
+        if (!rendered) {
+          continue;
+        }
+        if (rule.decision === "forbidden") {
+          ir.permissions.deny.push(`Bash(${rendered})`);
+        } else if (rule.decision === "prompt") {
+          ir.permissions.ask.push(`Bash(${rendered})`);
+        } else {
+          ir.permissions.allow.push(`Bash(${rendered})`);
+        }
       }
     }
     ir.unconverted.push({
@@ -194,4 +198,19 @@ async function collectCodexRules(ir: ProjectIR, rulesDir: string, _scope: "repo"
       hint: "Review generated target permissions; Codex prefix rules are not identical to every harness.",
     });
   }
+}
+
+function expandCodexPattern(pattern: Array<string | string[]>): string[] {
+  if (pattern.length === 0) {
+    return [];
+  }
+  let prefixes: string[][] = [[]];
+  for (const token of pattern) {
+    const options = Array.isArray(token) ? token.filter(Boolean) : [token];
+    if (options.length === 0) {
+      return [];
+    }
+    prefixes = prefixes.flatMap((prefix) => options.map((option) => [...prefix, option]));
+  }
+  return prefixes.map((tokens) => `${tokens.join(" ")}:*`);
 }

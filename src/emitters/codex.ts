@@ -113,11 +113,13 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     }
   }
 
+  const globalAgents = ir.agents.filter((agent) => agent.source.scope === "global");
+
   const projectConfigPath = path.join(ir.root, ".codex/config.toml");
   files.push({
     path: ".codex/config.toml",
     absolutePath: projectConfigPath,
-    content: await mergeCodexToml(projectConfigPath, `${header}${stringifyToml(tomlDoc)}\n`),
+    content: `${header}${stringifyToml(tomlDoc)}\n`,
     encoding: "utf8",
     fidelity: "partial",
     source: ".mcp.json",
@@ -126,12 +128,23 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
   });
 
   const globalServers = serversForScope(ir, "global");
-  if (ir.scope === "all" && (globalServers.length > 0 || ir.instructions.some((doc) => doc.source.scope === "global"))) {
+  if (ir.scope === "all" && (globalServers.length > 0 || globalAgents.length > 0 || ir.instructions.some((doc) => doc.source.scope === "global"))) {
     const globalToml: Record<string, unknown> = {
       model: defaultTier,
       model_provider: "litellm",
       model_providers: tomlDoc.model_providers,
     };
+    if (globalAgents.length > 0) {
+      const agentsTable: Record<string, unknown> = {};
+      for (const agent of globalAgents) {
+        const name = assertSafeEmittedName(agent.name, "agent name");
+        agentsTable[name] = {
+          description: agent.description ?? agent.name,
+          config_file: `agents/${name}.toml`,
+        };
+      }
+      globalToml.agents = agentsTable;
+    }
     if (globalServers.length > 0) {
       globalToml.mcp_servers = mapCodexServers(globalServers);
     }
@@ -154,7 +167,7 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     files.push({
       path: "~/.codex/config.toml",
       absolutePath: globalConfigPath,
-      content: await mergeCodexToml(globalConfigPath, `${header}${stringifyToml(globalToml)}\n`),
+      content: `${header}${stringifyToml(globalToml)}\n`,
       encoding: "utf8",
       fidelity: "partial",
       source: "~/.claude.json",
@@ -383,7 +396,7 @@ function permissionsForScope(ir: ProjectIR, which: "project" | "global"): Projec
   return which === "global" ? { allow: [], ask: [], deny: [] } : ir.permissions;
 }
 
-async function mergeCodexToml(absolutePath: string, generatedText: string): Promise<string> {
+export async function mergeCodexToml(absolutePath: string, generatedText: string, root = path.dirname(path.dirname(absolutePath))): Promise<string> {
   const existingText = await readTextIfExists(absolutePath);
   if (!existingText) {
     return generatedText;
@@ -398,7 +411,7 @@ async function mergeCodexToml(absolutePath: string, generatedText: string): Prom
   const generated = parseToml(generatedText) as Record<string, unknown>;
   const merged = mergeTomlPreferExisting(generated, existing);
   reconcileCodexPermissions(merged, existing);
-  const managed = await readManagedState(path.dirname(path.dirname(absolutePath)));
+  const managed = await readManagedState(root);
   if (isPlainObject(merged.mcp_servers) && isPlainObject(generated.mcp_servers)) {
     for (const id of managed.mcpServers) {
       if (generated.mcp_servers[id] === undefined) {

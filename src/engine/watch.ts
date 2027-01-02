@@ -42,13 +42,16 @@ export function startWatch(targetPath: string, options: WatchOptions = {}): Watc
   const watchers: FSWatcher[] = [];
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
+  let failed = false;
   let running = false;
   let pending = false;
   let ignoreUntil = 0;
   const lastHashes = new Map<string, string>();
   let resolveDone: () => void = () => undefined;
-  const done = new Promise<void>((resolve) => {
+  let rejectDone: (error: unknown) => void = () => undefined;
+  const done = new Promise<void>((resolve, reject) => {
     resolveDone = resolve;
+    rejectDone = reject;
   });
 
   const log = (message: string) => {
@@ -67,7 +70,9 @@ export function startWatch(targetPath: string, options: WatchOptions = {}): Watc
       watcher.close();
     }
     log("watch stopped");
-    resolveDone();
+    if (!failed) {
+      resolveDone();
+    }
   };
 
   const runCycle = async (reason: string) => {
@@ -186,7 +191,13 @@ export function startWatch(targetPath: string, options: WatchOptions = {}): Watc
     }
   }
 
-  void boot();
+  void boot().catch(async (error) => {
+    failed = true;
+    const message = error instanceof Error ? error.message : String(error);
+    log(`watch error: ${message}`);
+    await stop();
+    rejectDone(error);
+  });
   return { stop, done };
 }
 

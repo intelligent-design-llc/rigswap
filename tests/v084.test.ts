@@ -205,14 +205,15 @@ describe("v0.8.5 QA repros", () => {
     expect((await capture(["sync", root, "--yes"])).code).toBe(0);
     const agentsPath = path.join(root, "AGENTS.md");
     await writeFile(agentsPath, (await readFile(agentsPath, "utf8")).replace("# Demo", "# Demo edited"));
-    expect((await capture(["pull", root, "--yes"])).code).toBe(0);
-    const synced = await capture(["sync", root, "--yes"]);
-    expect(synced.code, synced.stderr || synced.stdout).toBe(0);
     const snapshot = await snapshotTree(root);
     const refused = await capture(["rollback", "--path", root, "--all", "--yes", "--remove-manifest"]);
     expect(refused.code).toBe(1);
     expect(refused.stdout + refused.stderr).toMatch(/force|edited|drift/i);
     expect(await snapshotTree(root)).toEqual(snapshot);
+    expect((await capture(["pull", root, "--yes"])).code).toBe(0);
+    expect((await capture(["sync", root, "--yes"])).code).toBe(0);
+    const rolled = await capture(["rollback", "--path", root, "--all", "--yes"]);
+    expect(rolled.code, rolled.stderr || rolled.stdout).toBe(0);
   });
 
   it("10. migrate and sync refuse to overwrite manual edits without --force", async () => {

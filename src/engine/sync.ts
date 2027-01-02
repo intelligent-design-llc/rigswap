@@ -31,6 +31,7 @@ export interface SyncResult extends MigrateResult {
   statePath: string;
   planned: string[];
   findings: LintFinding[];
+  enforcement?: Array<{ rule: string; effect?: string; target: string; status: string; note: string; unblocked: string[] }>;
 }
 
 export interface HarnessCommandOptions {
@@ -95,7 +96,8 @@ export async function syncHarness(
     ...migrated,
     statePath: workspace.global ? `${STATE_DIR}/state.json` : `${STATE_DIR}/state.json`,
     planned: plan.files.map((file) => file.path),
-    findings: loaded.findings,
+    findings: [...loaded.findings, ...plan.findings],
+    enforcement: plan.enforcement ?? [],
   };
 }
 

@@ -2,7 +2,7 @@ import path from "node:path";
 import { emitAgentsMd } from "../emitters/agents-md.js";
 import { emitAider } from "../emitters/aider.js";
 import { emitCline } from "../emitters/cline.js";
-import { emitCodex } from "../emitters/codex.js";
+import { emitCodex, mergeCodexToml } from "../emitters/codex.js";
 import { emitContinue } from "../emitters/continue.js";
 import { emitCursor } from "../emitters/cursor.js";
 import { emitAmp } from "../emitters/amp.js";
@@ -151,7 +151,9 @@ export async function planMigration(
 
   const guarded = await guardSourceOverwrites(scan, dedupeFiles(files), items);
   const mergedMarkdown = await mergeExistingManagedMarkdown(guarded.files);
-  const mergedFiles = await mergeExistingJsonConfigs(mergedMarkdown);
+  const managed = managedFromGeneratedFiles(mergedMarkdown);
+  const mergedJson = await mergeExistingJsonConfigs(mergedMarkdown, scan.root);
+  const mergedFiles = await mergeExistingTomlConfigs(mergedJson, scan.root);
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
   findings.push(...targetFidelityFindings(scan, targets, plannedFiles));
@@ -193,11 +195,13 @@ export async function planMigration(
     ...(guarded.skipped.length > 0 ? { skippedSourceFiles: guarded.skipped } : {}),
     enforcement: enforcement.map((item) => ({
       rule: item.rule,
+      effect: item.effect,
       target: item.target,
       status: item.status,
       note: item.note,
       unblocked: item.unblocked,
     })),
+    managed,
     protectedPaths: scan.ir.protectedPaths ?? collectSourcePaths(scan.ir),
     ...(detection.note ? { opencodeVersionNote: detection.note } : {}),
   };
@@ -236,7 +240,55 @@ function isOpenCodeRule(value: unknown): value is OpenCodePermissionRule {
   return Boolean(value) && typeof value === "object" && typeof (value as OpenCodePermissionRule).action === "string";
 }
 
-async function mergeExistingJsonConfigs(files: PlannedFile[]): Promise<PlannedFile[]> {
+async function mergeExistingTomlConfigs(files: PlannedFile[], root: string): Promise<PlannedFile[]> {
+  const merged: PlannedFile[] = [];
+  for (const file of files) {
+    if (!file.path.endsWith("config.toml") || !file.path.includes(".codex")) {
+      merged.push(file);
+      continue;
+    }
+    merged.push({
+      ...file,
+      content: await mergeCodexToml(file.absolutePath, file.content, root),
+    });
+  }
+  return merged;
+}
+
+function managedFromGeneratedFiles(files: PlannedFile[]): { mcpServers: string[]; permissions: unknown[] } {
+  const mcpServers = new Set<string>();
+  const permissions: unknown[] = [];
+  for (const file of files) {
+    if (path.basename(file.path) === "opencode.json") {
+      try {
+        const parsed = JSON.parse(file.content) as {
+          mcp?: { servers?: Record<string, unknown> } | Record<string, unknown>;
+          permissions?: unknown[];
+          permission?: unknown;
+        };
+        const servers = parsed.mcp && typeof parsed.mcp === "object" && "servers" in parsed.mcp && parsed.mcp.servers
+          ? parsed.mcp.servers
+          : parsed.mcp && typeof parsed.mcp === "object"
+            ? parsed.mcp
+            : {};
+        for (const id of Object.keys(servers)) {
+          if (id !== "servers") mcpServers.add(id);
+        }
+        if (Array.isArray(parsed.permissions)) permissions.push(...parsed.permissions);
+      } catch {
+        // Generated JSON is produced by rigswap.
+      }
+    }
+    if (file.path.endsWith("config.toml") && file.path.includes(".codex")) {
+      for (const match of file.content.matchAll(/\[mcp_servers\.([^\]]+)\]/g)) {
+        if (match[1]) mcpServers.add(match[1]);
+      }
+    }
+  }
+  return { mcpServers: [...mcpServers], permissions };
+}
+
+async function mergeExistingJsonConfigs(files: PlannedFile[], root: string): Promise<PlannedFile[]> {
   const merged: PlannedFile[] = [];
   mergeWarnings.length = 0;
   for (const file of files) {
@@ -253,7 +305,7 @@ async function mergeExistingJsonConfigs(files: PlannedFile[]): Promise<PlannedFi
     if (path.basename(file.path) === "opencode.json" && !(await pathExists(file.absolutePath)) && (await pathExists(jsoncPath))) {
       throw new Error(`Found existing ${jsoncPath}. rigswap writes opencode.json and will not ignore opencode.jsonc. Move or merge that file first.`);
     }
-    const mergedFile = await mergeManagedOpenCode(file.absolutePath, generated);
+    const mergedFile = await mergeManagedOpenCode(file.absolutePath, generated, root);
     mergeWarnings.push(...mergedFile.warnings);
     let content = mergedFile.content;
     if (path.basename(file.path) === "opencode.json") {

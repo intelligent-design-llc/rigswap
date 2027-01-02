@@ -228,7 +228,14 @@ async function assertRollbackAllSafe(root: string, homeDir?: string): Promise<vo
       }
       const target = resolveRollbackTarget(root, file.path, resolvedHome);
       const current = virtual.has(target) ? virtual.get(target) : await readBytesIfExists(target);
-      if (current !== undefined && sha256(current) !== file.generatedHash && sha256(normalizeMaybe(current)) !== file.generatedHash) {
+      const latest = await latestRecordedHash(root, file.path);
+      const matchesLatest = current !== undefined && latest !== undefined && sha256(current) === latest;
+      if (
+        current !== undefined &&
+        !matchesLatest &&
+        sha256(current) !== file.generatedHash &&
+        sha256(normalizeMaybe(current)) !== file.generatedHash
+      ) {
         drifted.push(file.path);
       }
     }

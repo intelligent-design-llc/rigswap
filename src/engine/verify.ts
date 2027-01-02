@@ -13,10 +13,12 @@ import type { Workspace } from "./workspace.js";
 import { resolveWorkspace } from "./workspace.js";
 import { findInstructionCoexistence } from "../coexist.js";
 import { DEFAULT_TOOL_LINT_TARGETS, findToolNameHits } from "../tool-names.js";
+import { classifyRule, enforcementFindings, permissionRules } from "../permissions/enforce.js";
 
 export interface VerifyResult {
   ok: boolean;
   findings: LintFinding[];
+  enforcement?: Array<{ rule: string; effect?: string; target: string; status: string; note: string; unblocked: string[] }>;
 }
 
 const GENERATED_CANDIDATES = [
@@ -144,9 +146,42 @@ export async function verifyProject(
   findings.push(...(await findInstructionCoexistence(resolved)));
   findings.push(...(await verifyGeneratedToolNames(resolved, managed)));
   findings.push(...(await verifyCodexPermissionCarryover(resolved)));
+  const enforcement = await verifyPermissionEnforcement(workspace.manifestPath, resolved, Boolean(options.offline));
+  findings.push(...enforcementFindings(enforcement));
 
   const ok = findings.every((finding) => finding.severity !== "error");
-  return { ok, findings };
+  return {
+    ok,
+    findings,
+    enforcement: enforcement.map((item) => ({
+      rule: item.rule,
+      effect: item.effect,
+      target: item.target,
+      status: item.status,
+      note: item.note,
+      unblocked: item.unblocked,
+    })),
+  };
+}
+
+async function verifyPermissionEnforcement(
+  manifestPath: string,
+  root: string,
+  offline: boolean,
+): Promise<ReturnType<typeof classifyRule>[]> {
+  const manifestText = await readTextIfExists(manifestPath);
+  if (!manifestText) {
+    return [];
+  }
+  try {
+    const loaded = await loadHarness(manifestPath, { root, ...(offline ? { offline: true } : {}) });
+    const targets = loaded.resolved.targets.filter(
+      (target): target is "opencode" | "codex" | "cursor" => target === "opencode" || target === "codex" || target === "cursor",
+    );
+    return permissionRules(loaded.resolved.permissions).flatMap((rule) => targets.map((target) => classifyRule(rule, target)));
+  } catch {
+    return [];
+  }
 }
 
 async function verifyGeneratedToolNames(

@@ -108,7 +108,7 @@ export async function migratePlan(
   }
 
   await writeRunManifest(plan, backupId);
-  await writeManagedState(plan.root, managedStateFromPlan(plan));
+  await writeManagedState(plan.root, plan.managed ?? managedStateFromPlan(plan));
   if (!options.skipGitignore) {
     await recordAndUpdateGitignore(plan.root, backupRoot, manifest);
     await ensureLocalIgnore(plan);

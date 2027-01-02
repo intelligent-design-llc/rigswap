@@ -185,6 +185,194 @@ describe("v0.8.5 permission enforcement", () => {
     expect(migrated.code).toBe(3);
   });
 
+  it("includes the enforcement summary in migrate --json, sync, and verify", async () => {
+    const root = await project();
+    await mkdir(path.join(root, ".claude"), { recursive: true });
+    await writeFile(path.join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { deny: ["Bash(curl https://*)"] } }));
+    const migrated = await capture(["migrate", root, "--from", "claude", "--target", "codex", "--backend", "ollama", "--yes", "--json"]);
+    const migratedJson = JSON.parse(migrated.stdout) as { enforcement?: Array<{ rule: string; status: string }> };
+    expect(migratedJson.enforcement?.some((item) => item.rule === "Bash(curl https://*)" && item.status !== "ENFORCED")).toBe(true);
+
+    expect((await capture(["init", root, "--yes", "--from", "claude", "--target", "codex", "--backend", "ollama"])).code).toBe(0);
+    const synced = await capture(["sync", root, "--yes"]);
+    expect(synced.stdout).toContain("Permission enforcement:");
+    const syncedJson = await capture(["sync", root, "--yes", "--json"]);
+    const syncPayload = JSON.parse(syncedJson.stdout) as { enforcement?: Array<{ rule: string }> };
+    expect(syncPayload.enforcement?.some((item) => item.rule === "Bash(curl https://*)")).toBe(true);
+    const strictSync = await capture(["sync", root, "--yes", "--strict"]);
+    expect(strictSync.code).toBe(3);
+
+    const verified = await capture(["verify", root]);
+    expect(verified.stdout).toContain("Permission enforcement:");
+    const verifiedJson = await capture(["verify", root, "--json"]);
+    const verifyPayload = JSON.parse(verifiedJson.stdout) as { enforcement?: Array<{ rule: string; status: string }> };
+    expect(verifyPayload.enforcement?.some((item) => item.rule === "Bash(curl https://*)")).toBe(true);
+    const strictVerify = await capture(["verify", root, "--strict"]);
+    expect(strictVerify.code).toBe(3);
+  });
+
+  it("classifies generated ENFORCED rules against many Claude deny patterns and commands", () => {
+    const patterns = generatedDenyPatterns();
+    const commands = generatedCommands();
+    let enforced = 0;
+    for (const pattern of patterns) {
+      const rule = parsePermissionRule(`Bash(${pattern})`, "deny");
+      for (const target of ["codex", "opencode"] as const) {
+        const classified = classifyRule(rule, target);
+        if (classified.status !== "ENFORCED") {
+          expect(["PARTIAL", "UNENFORCED"]).toContain(classified.status);
+          continue;
+        }
+        enforced += 1;
+        for (const command of commands) {
+          const claude = claudeBashMatches(rule.pattern, command);
+          if (target === "codex") {
+            const prefix = codexPrefixFor(rule);
+            expect(prefix, pattern).toBeTruthy();
+            const tokens = command.split(/\s+/).filter(Boolean);
+            const blocked = Boolean(prefix && tokens.length >= prefix.length && prefix.every((token, index) => tokens[index] === token));
+            expect(blocked, `${pattern} vs ${command}`).toBe(claude);
+          } else {
+            const mapped = mapOpenCodeRule(rule);
+            const blocked = openCodeDecision([mapped], mapped.action, command) === "deny";
+            expect(blocked, `${pattern} vs ${command}`).toBe(claude);
+          }
+        }
+      }
+    }
+    expect(enforced).toBeGreaterThan(0);
+  });
+
+  it("9. writes Cursor CLI deny rules instead of guidance-only exact mappings", async () => {
+    const root = await project();
+    await mkdir(path.join(root, ".claude"), { recursive: true });
+    await writeFile(path.join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { deny: ["Bash(rm -rf*)"] } }));
+    const planned = await capture(["plan", root, "--from", "claude", "--target", "cursor", "--backend", "ollama"]);
+    expect(planned.stdout).toMatch(/\.cursor\/cli\.json/);
+    expect(planned.stdout).not.toMatch(/\[EXACT\].*permission/i);
+    expect((await capture(["migrate", root, "--from", "claude", "--target", "cursor", "--backend", "ollama", "--yes"])).code).toBe(0);
+    const cli = JSON.parse(await readFile(path.join(root, ".cursor", "cli.json"), "utf8")) as { permissions?: { deny?: string[] } };
+    expect(cli.permissions?.deny).toContain("Bash(rm -rf*)");
+  });
+
+  it("10. writes Claude absolute-path denies as a valid Codex filesystem profile", async () => {
+    const root = await project();
+    await mkdir(path.join(root, ".claude"), { recursive: true });
+    await writeFile(path.join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { deny: ["Read(//etc/shadow)"] } }));
+    expect((await capture(["migrate", root, "--from", "claude", "--target", "codex", "--backend", "ollama", "--yes"])).code).toBe(0);
+    const toml = await readFile(path.join(root, ".codex", "config.toml"), "utf8");
+    expect(toml).toContain("/etc/shadow");
+    expect(toml).not.toMatch(/:workspace_roots[\s\S]*\/\/etc\/shadow/);
+  });
+
+  it("11. --scope all registers a global Codex subagent under the home config", async () => {
+    const home = await mkTemp("rigswap-085-scope-all-");
+    const root = path.join(home, "project");
+    await mkdir(path.join(root, ".claude"), { recursive: true });
+    await mkdir(path.join(home, ".claude", "agents"), { recursive: true });
+    await writeFile(path.join(root, "CLAUDE.md"), "# Project\n");
+    await writeFile(path.join(home, ".claude", "CLAUDE.md"), "# Home\n");
+    await writeFile(path.join(home, ".claude", "agents", "home-reviewer.md"), "---\nname: home-reviewer\n---\n\nReview globally.\n");
+    expect((await capture(["migrate", root, "--from", "claude", "--scope", "all", "--home", home, "--target", "codex", "--backend", "ollama", "--yes"])).code).toBe(0);
+    const projectToml = await readFile(path.join(root, ".codex", "config.toml"), "utf8");
+    expect(projectToml).not.toMatch(/home-reviewer/);
+    const globalToml = await readFile(path.join(home, ".codex", "config.toml"), "utf8");
+    expect(globalToml).toContain("home-reviewer");
+    expect(globalToml).toContain("agents/home-reviewer.toml");
+    expect(await readFile(path.join(home, ".codex", "agents", "home-reviewer.toml"), "utf8")).toContain("home-reviewer");
+  });
+
+  it("12. importing Codex alternative prefixes does not become an OpenCode deny-all", async () => {
+    const root = await mkTemp("rigswap-085-codex-alt-");
+    await writeFile(path.join(root, "AGENTS.md"), "# Codex\n");
+    await mkdir(path.join(root, ".codex", "rules"), { recursive: true });
+    await writeFile(
+      path.join(root, ".codex", "rules", "default.rules"),
+      'prefix_rule(\n    pattern = ["git", ["push", "pull"]],\n    decision = "forbidden",\n)\n',
+    );
+    expect((await capture(["migrate", root, "--from", "codex", "--target", "opencode", "--opencode-version", "v2", "--backend", "ollama", "--yes"])).code).toBe(0);
+    const config = JSON.parse(await readFile(path.join(root, "opencode.json"), "utf8")) as {
+      permissions?: Array<{ action: string; resource: string; effect: string }>;
+    };
+    expect(config.permissions?.some((rule) => rule.resource === "*" && rule.effect === "deny" && rule.action === "*")).toBe(false);
+    expect(openCodeDecision(config.permissions ?? [], "shell", "git push origin main")).toBe("deny");
+    expect(openCodeDecision(config.permissions ?? [], "shell", "git pull origin main")).toBe("deny");
+    expect(openCodeDecision(config.permissions ?? [], "shell", "git status")).not.toBe("deny");
+  });
+
+  it("13. rollback succeeds after a pulled and synced edit", async () => {
+    const root = await project();
+    expect((await capture(["init", root, "--yes", "--from", "claude", "--target", "agents-md", "--backend", "ollama"])).code).toBe(0);
+    expect((await capture(["sync", root, "--yes"])).code).toBe(0);
+    const agents = await readFile(path.join(root, "AGENTS.md"), "utf8");
+    await writeFile(path.join(root, "AGENTS.md"), agents.replace("# Demo", "# Demo\n\nPulled note."));
+    const pulled = await capture(["pull", root, "--yes"]);
+    expect(pulled.code, pulled.stderr || pulled.stdout).toBe(0);
+    expect((await capture(["sync", root, "--yes"])).code).toBe(0);
+    const rolled = await capture(["rollback", "--path", root, "--yes"]);
+    expect(rolled.code, rolled.stderr || rolled.stdout).toBe(0);
+  });
+
+  it("14. refuses invalid permission field types instead of splitting them into junk rules", async () => {
+    const root = await project();
+    await mkdir(path.join(root, ".claude"), { recursive: true });
+    await writeFile(path.join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { deny: "Bash(rm -rf*)" } }));
+    const migrated = await capture(["migrate", root, "--from", "claude", "--target", "codex", "--backend", "ollama", "--yes"]);
+    expect(migrated.code).toBe(1);
+    expect(migrated.stdout + migrated.stderr).toMatch(/permissions\.deny must be an array/i);
+  });
+
+  it("17. refuses to ignore an existing opencode.jsonc", async () => {
+    const root = await project();
+    await writeFile(path.join(root, "opencode.jsonc"), '{\n  // keep me\n  "theme": "tokyonight"\n}\n');
+    const migrated = await capture(["migrate", root, "--from", "claude", "--target", "opencode", "--backend", "ollama", "--yes"]);
+    expect(migrated.code).toBe(1);
+    expect(migrated.stdout + migrated.stderr).toMatch(/opencode\.jsonc/);
+  });
+
+  it("18. watch --once exits non-zero when sync refuses, and empty projects fail clearly", async () => {
+    const empty = await mkTemp("rigswap-085-empty-");
+    const emptyMigrate = await capture(["migrate", empty, "--yes"]);
+    expect(emptyMigrate.code).toBe(1);
+    expect(emptyMigrate.stdout + emptyMigrate.stderr).toMatch(/no source rig/i);
+
+    const root = await project();
+    expect((await capture(["init", root, "--yes", "--from", "claude", "--target", "opencode", "--backend", "ollama"])).code).toBe(0);
+    expect((await capture(["sync", root, "--yes"])).code).toBe(0);
+    await writeFile(path.join(root, "opencode.json"), `${await readFile(path.join(root, "opencode.json"), "utf8")}\n`);
+    await writeFile(path.join(root, "opencode.json"), (await readFile(path.join(root, "opencode.json"), "utf8")).replace("local-coder", "edited-model"));
+    await writeFile(path.join(root, "rigswap.yaml"), `${await readFile(path.join(root, "rigswap.yaml"), "utf8")}\n# touch\n`);
+    const watched = await capture(["watch", root, "--once"]);
+    expect(watched.code, watched.stderr || watched.stdout).not.toBe(0);
+  });
+
+  it("keeps user-owned OpenCode MCP servers and deny rules across sync", async () => {
+    const root = await project();
+    await writeFile(path.join(root, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { command: "docs-v1" } } }));
+    await mkdir(path.join(root, ".claude"), { recursive: true });
+    await writeFile(path.join(root, ".claude", "settings.json"), JSON.stringify({ permissions: { deny: ["Bash(rm -rf*)"] } }));
+    expect((await capture(["init", root, "--yes", "--from", "claude", "--target", "opencode", "--backend", "ollama"])).code).toBe(0);
+    expect((await capture(["sync", root, "--yes"])).code).toBe(0);
+    const current = JSON.parse(await readFile(path.join(root, "opencode.json"), "utf8")) as {
+      mcp?: { servers?: Record<string, unknown> };
+      permissions?: Array<{ resource: string; effect: string }>;
+    };
+    current.mcp = current.mcp ?? {};
+    current.mcp.servers = { ...(current.mcp.servers ?? {}), user_server: { type: "local", command: ["user-mcp"] } };
+    current.permissions = [...(current.permissions ?? []), { action: "shell", resource: "curl *", effect: "deny" }];
+    await writeFile(path.join(root, "opencode.json"), `${JSON.stringify(current, null, 2)}\n`);
+    const yaml = await readFile(path.join(root, "rigswap.yaml"), "utf8");
+    await writeFile(path.join(root, "rigswap.yaml"), yaml.replace("docs-v1", "docs-v2"));
+    expect((await capture(["sync", root, "--yes", "--force"])).code).toBe(0);
+    const next = JSON.parse(await readFile(path.join(root, "opencode.json"), "utf8")) as {
+      mcp?: { servers?: Record<string, unknown> };
+      permissions?: Array<{ resource: string; effect: string }>;
+    };
+    expect(next.mcp?.servers?.user_server).toBeTruthy();
+    expect(next.mcp?.servers?.docs).toBeTruthy();
+    expect(next.permissions?.some((rule) => rule.resource === "curl *" && rule.effect === "deny")).toBe(true);
+  });
+
   it("reports version 0.8.5", () => {
     expect(VERSION).toBe("0.8.5");
   });
@@ -223,6 +411,47 @@ async function mkTemp(prefix: string): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
   dirs.push(dir);
   return dir;
+}
+
+function generatedDenyPatterns(): string[] {
+  const stems = ["git push", "git push --force", "rm", "rm -rf", "curl", "npm publish", "ls"];
+  const suffixes = ["", " *", ":*", "*", " --force", " origin"];
+  const patterns = new Set<string>();
+  for (const stem of stems) {
+    for (const suffix of suffixes) {
+      patterns.add(`${stem}${suffix}`.trim());
+    }
+  }
+  patterns.add("curl https://*");
+  patterns.add("git * --force");
+  return [...patterns];
+}
+
+function generatedCommands(): string[] {
+  return [
+    "git push",
+    "git push origin main",
+    "git push --force",
+    "git push --force origin main",
+    "git push --force-with-lease origin main",
+    "git pull origin main",
+    "git status",
+    "rm",
+    "rm file",
+    "rm -rf",
+    "rm -rf build",
+    "rm -rfx",
+    "rmdir",
+    "curl",
+    "curl https://example.com",
+    "curl http://example.com",
+    "npm publish",
+    "npm publish --access public",
+    "ls",
+    "ls -la",
+    "lsof",
+    "unrelated",
+  ];
 }
 
 void parseCodexPrefixRules;

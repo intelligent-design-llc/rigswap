@@ -2,7 +2,7 @@
 
 ## 0.8.5
 
-- Classify each permission rule per target as ENFORCED, PARTIAL, or UNENFORCED, and print that summary during migrate.
+- Classify each permission rule per target as ENFORCED, PARTIAL, or UNENFORCED, and print that summary during migrate, sync, and verify.
 - Keep existing OpenCode V1 deny rules, order denies after allows, and update previously generated MCP servers and permissions on sync.
 - Merge migrated Codex filesystem denies into an existing profile, and do not leave `sandbox_mode` in place when it would disable those denies.
 - Write Codex deny rules for `--global`, keep disabled MCP servers disabled, and refuse malformed permission field types.

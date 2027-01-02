@@ -83,14 +83,7 @@ export function classifyRule(rule: PermissionRule, target: "opencode" | "codex" 
   if (target === "codex") {
     return classifyCodex(rule);
   }
-  return {
-    rule: rule.raw,
-    effect: rule.effect,
-    target,
-    status: "UNENFORCED",
-    unblocked: sampleCommands(rule),
-    note: "Cursor CLI permissions are written to .cursor/cli.json when the rule uses a supported token; otherwise the rule stays guidance.",
-  };
+  return classifyCursor(rule);
 }
 
 export function mapOpenCodeRule(rule: PermissionRule): OpenCodePermissionRule {
@@ -246,6 +239,21 @@ function classifyCodex(rule: PermissionRule): EnforcementResult {
     status: "PARTIAL",
     unblocked,
     note: "Codex prefix matching is narrower or broader than the Claude rule.",
+  };
+}
+
+function classifyCursor(rule: PermissionRule): EnforcementResult {
+  const supported = rule.tool === "Bash" || rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write" || rule.tool === "WebFetch";
+  if (!supported) {
+    return unenforced(rule, "cursor", "Cursor CLI permissions accept a limited token set; this rule stays guidance.");
+  }
+  return {
+    rule: rule.raw,
+    effect: rule.effect,
+    target: "cursor",
+    status: "PARTIAL",
+    unblocked: [],
+    note: "Rule is written to .cursor/cli.json; Cursor CLI matching is not identical to Claude for every pattern.",
   };
 }
 
