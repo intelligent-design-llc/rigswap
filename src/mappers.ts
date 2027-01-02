@@ -1,7 +1,7 @@
 import type { BackendId, LogicalTier, ModelTier, OpenCodeVersion, PermissionSet } from "./types.js";
 import { envVarNameFromRef, isEnvReference, looksLikeSecretValue, placeholderEnvName, toOpenCodeEnv } from "./secrets.js";
 import { normalizeClaudeSpecifier, parseClaudeToolList, parseClaudeToolSpec } from "./tools.js";
-import { openCodePathResources } from "./permissions/paths.js";
+import { openCodePathResources, type PathScope } from "./permissions/paths.js";
 
 export interface BackendPreset {
   id: BackendId;
@@ -246,22 +246,22 @@ export interface OpenCodePermission {
   effect: "allow" | "ask" | "deny";
 }
 
-export function mapPermissions(permissions: PermissionSet): OpenCodePermission[] {
+export function mapPermissions(permissions: PermissionSet, scope: PathScope = "project"): OpenCodePermission[] {
   const rules: OpenCodePermission[] = [];
   for (const rule of expandPermissionRules(permissions.allow)) {
-    rules.push(...mapPermissionRules(rule, "allow"));
+    rules.push(...mapPermissionRules(rule, "allow", "v2", scope));
   }
   for (const rule of expandPermissionRules(permissions.ask)) {
-    rules.push(...mapPermissionRules(rule, "ask"));
+    rules.push(...mapPermissionRules(rule, "ask", "v2", scope));
   }
   for (const rule of expandPermissionRules(permissions.deny)) {
-    rules.push(...mapPermissionRules(rule, "deny"));
+    rules.push(...mapPermissionRules(rule, "deny", "v2", scope));
   }
   return sortPermissionRules(rules);
 }
 
-export function projectDenyPermissions(permissions: PermissionSet): OpenCodePermission[] {
-  return expandPermissionRules(permissions.deny).flatMap((rule) => mapPermissionRules(rule, "deny"));
+export function projectDenyPermissions(permissions: PermissionSet, scope: PathScope = "project"): OpenCodePermission[] {
+  return expandPermissionRules(permissions.deny).flatMap((rule) => mapPermissionRules(rule, "deny", "v2", scope));
 }
 
 function expandPermissionRules(rules: string[]): string[] {
@@ -303,6 +303,7 @@ export function mapPermissionRules(
   rule: string,
   effect: "allow" | "ask" | "deny",
   version: OpenCodeVersion = "v2",
+  scope: PathScope = "project",
 ): OpenCodePermission[] {
   const trimmed = rule.trim();
   if (!/^[A-Za-z0-9_]+(?:\(.*\))?$/.test(trimmed)) {
@@ -311,9 +312,15 @@ export function mapPermissionRules(
   const parsed = parseClaudeToolSpec(trimmed);
   const resources =
     parsed.tool === "Read" || parsed.tool === "Edit" || parsed.tool === "Write" || parsed.tool === "MultiEdit"
-      ? openCodePathResources(parsed.specifier, effect)
+      ? openCodePathResources(parsed.specifier, effect, scope)
       : [];
-  const mapped = resources.length > 0 ? resources : [openCodeResource(parsed.tool, parsed.specifier)];
+  if (
+    (parsed.tool === "Read" || parsed.tool === "Edit" || parsed.tool === "Write" || parsed.tool === "MultiEdit") &&
+    resources.length === 0
+  ) {
+    return [];
+  }
+  const mapped = resources.length > 0 ? resources : [openCodeResource(parsed.tool, parsed.specifier, scope)];
   return mapped.map((resource) => ({
     action: mapToolAction(parsed.tool, version),
     resource,
@@ -321,10 +328,10 @@ export function mapPermissionRules(
   }));
 }
 
-export function openCodeResource(tool: string, specifier: string | undefined): string {
+export function openCodeResource(tool: string, specifier: string | undefined, scope: PathScope = "project"): string {
   const value = specifier || "*";
   if (tool === "Read" || tool === "Edit" || tool === "Write" || tool === "MultiEdit" || tool === "read" || tool === "edit" || tool === "write") {
-    const resources = openCodePathResources(value, "deny");
+    const resources = openCodePathResources(value, "deny", scope);
     return resources[0] ?? value.replace(/^\.\//, "").replace(/^\//, "");
   }
   return value;
@@ -374,6 +381,7 @@ export function mapAgentToolsToPermissions(
   tools: string[] | undefined,
   projectDenies: OpenCodePermission[] = [],
   version: OpenCodeVersion = "v2",
+  scope: PathScope = "project",
 ): OpenCodePermission[] {
   const parsedTools = (tools ?? []).flatMap((tool) => parseClaudeToolList(tool));
   if (parsedTools.length === 0 && projectDenies.length === 0) {
@@ -383,7 +391,7 @@ export function mapAgentToolsToPermissions(
     const spec = parseClaudeToolSpec(tool);
     return {
       action: mapToolAction(spec.tool, version),
-      resource: openCodeResource(spec.tool, spec.specifier),
+      resource: openCodeResource(spec.tool, spec.specifier, scope),
       effect: "allow" as const,
     };
   });

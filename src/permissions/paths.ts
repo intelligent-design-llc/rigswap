@@ -37,7 +37,7 @@ export function resolveClaudePath(pattern: string, scope: PathScope = "project")
   if (!relative || relative.startsWith("..")) {
     return { kind: "invalid", anchored: false, pattern: trimmed, reason: "Path escapes the project root." };
   }
-  return { kind: "workspace", anchored: relative.includes("/"), pattern: relative };
+  return { kind: "workspace", anchored: isAnchoredWorkspacePattern(relative), pattern: relative };
 }
 
 export function claudePathMatches(
@@ -53,14 +53,17 @@ export function claudePathMatches(
   if (resolved.kind === "absolute") {
     return globMatch(resolved.pattern, value.startsWith("/") ? value : `/${value}`);
   }
-  if (value.startsWith("/") && resolved.kind === "workspace") {
-    return false;
-  }
   if (resolved.kind === "home") {
     return globMatch(resolved.pattern, value) || globMatch(resolved.pattern.replace(/^~\//, ""), value.replace(/^~\//, ""));
   }
+  if (value.startsWith("/") || value.startsWith("~/")) {
+    return false;
+  }
   const candidates = expandGitignore(resolved, options.effect ?? "deny");
-  return candidates.some((candidate) => globMatch(candidate, value) || (!candidate.includes("/") && basename(value) === candidate));
+  return candidates.some(
+    (candidate) =>
+      globMatch(candidate, value) || (!resolved.anchored && !candidate.includes("/") && basename(value) === candidate),
+  );
 }
 
 export function openCodePathResources(pattern: string, effect: PathEffect, scope: PathScope = "project"): string[] {
@@ -80,7 +83,7 @@ export function codexFilesystemPaths(
     return { absolute: [], workspace: [], skipped: resolved.reason ?? "Path cannot be mapped safely." };
   }
   if (resolved.kind === "home") {
-    return { absolute: [], workspace: [], skipped: "Home-relative Codex paths need an absolute mapping." };
+    return { absolute: [], workspace: [resolved.pattern] };
   }
   if (resolved.kind === "absolute") {
     return { absolute: [resolved.pattern], workspace: [] };
@@ -88,28 +91,49 @@ export function codexFilesystemPaths(
   return { absolute: [], workspace: unique(expandGitignore(resolved, "deny")) };
 }
 
-export function pathMatchMatrix(pattern: string, effect: PathEffect = "deny"): string[] {
-  const resolved = resolveClaudePath(pattern);
+export function pathMatchMatrix(pattern: string, effect: PathEffect = "deny", scope: PathScope = "project"): string[] {
+  const resolved = resolveClaudePath(pattern, scope);
+  if (resolved.kind === "home") {
+    const expanded = resolved.pattern.replace(/\/\*\*$/, "/id_rsa").replace(/\*\*/g, "id_rsa").replace(/\*/g, "x");
+    return unique([
+      expanded,
+      resolved.pattern.replace(/\/\*\*$/, "/id_rsa"),
+      "~/.ssh/id_rsa",
+      "~/.claude/src/s",
+      ".env",
+      "src/s",
+      "nested/.env",
+    ]);
+  }
   const base = resolved.pattern.replace(/\/\*\*$/, "").replace(/^\*\*\//, "") || "file";
   const leaf = base.includes("/") ? base.slice(base.lastIndexOf("/") + 1) : base;
-  return unique([
+  const samples = [
     resolved.pattern.replace(/\*\*/g, "nested/file").replace(/\*/g, "x"),
     leaf,
-    `nested/${leaf}`,
-    `vendor/${base}`,
-    `vendor/${base}/file`,
     "src/s",
     ".env",
-    "nested/.env",
     "secrets/key.txt",
-    "vendor/secrets/key.txt",
     "/etc/shadow",
-  ]);
+  ];
+  if (!resolved.anchored) {
+    samples.push(`nested/${leaf}`, `vendor/${base}`, `vendor/${base}/file`, "nested/.env", "vendor/secrets/key.txt");
+  }
+  return unique(samples);
+}
+
+function isAnchoredWorkspacePattern(pattern: string): boolean {
+  return pattern.includes("/") && !pattern.startsWith("**/");
 }
 
 function expandGitignore(resolved: ResolvedClaudePath, effect: PathEffect): string[] {
   const pattern = resolved.pattern;
   const forms = [pattern];
+  if (pattern.startsWith("**/")) {
+    const rootForm = pattern.slice(3);
+    if (rootForm) {
+      forms.unshift(rootForm);
+    }
+  }
   if (!resolved.anchored && !pattern.startsWith("**/")) {
     forms.push(`**/${pattern}`);
   }

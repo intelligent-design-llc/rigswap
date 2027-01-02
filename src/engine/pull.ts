@@ -57,6 +57,7 @@ export async function pullHarness(
 
   const scan = await scanFromManifest(workspace.root, loaded.resolved, workspace.homeDir, {
     manifestPath: workspace.manifestPath,
+    scope: workspace.global ? "global" : workspace.scanScope,
   });
   let plan = await planMigration(scan, {
     preset: loaded.resolved.preset,
@@ -162,6 +163,7 @@ export async function pullHarness(
   });
   const refreshedScan = await scanFromManifest(workspace.root, refreshed.resolved, workspace.homeDir, {
     manifestPath: workspace.manifestPath,
+    scope: workspace.global ? "global" : workspace.scanScope,
   });
   let refreshedPlan = await planMigration(refreshedScan, {
     preset: refreshed.resolved.preset,

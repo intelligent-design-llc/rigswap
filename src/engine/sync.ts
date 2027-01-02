@@ -58,6 +58,7 @@ export async function syncHarness(
   }
   const scan = await scanFromManifest(workspace.root, loaded.resolved, workspace.homeDir, {
     manifestPath: workspace.manifestPath,
+    scope: workspace.global ? "global" : workspace.scanScope,
   });
   let plan = await planMigration(scan, {
     preset: loaded.resolved.preset,
@@ -105,15 +106,23 @@ export async function scanFromManifest(
   root: string,
   manifest: HarnessManifest,
   homeDir = resolveHomeDir(),
-  options: { manifestPath?: string } = {},
+  options: { manifestPath?: string; scope?: ScanResult["scope"] } = {},
 ): Promise<ScanResult> {
   const ir = irFromManifest(manifest, root, homeDir, options);
+  const liveScope = options.scope ?? "repo";
   const live = await parseProject({
-    root,
-    scope: "repo",
+    root: liveScope === "global" ? homeDir : root,
+    scope: liveScope,
     homeDir,
     from: parseFrom("auto"),
   });
+  ir.scope = liveScope;
+  if (live.ir.repoPermissions) {
+    ir.repoPermissions = live.ir.repoPermissions;
+  }
+  if (live.ir.globalPermissions) {
+    ir.globalPermissions = live.ir.globalPermissions;
+  }
   if (ir.permissions.allow.length + ir.permissions.ask.length + ir.permissions.deny.length === 0) {
     ir.permissions = {
       allow: [...live.ir.permissions.allow],
@@ -136,8 +145,8 @@ export async function scanFromManifest(
   ir.protectedPaths = [...protectedPaths];
   const findings = await lintProject(ir, manifest.targets.length > 0 ? { targets: manifest.targets } : {});
   return {
-    root,
-    scope: "repo",
+    root: liveScope === "global" ? homeDir : root,
+    scope: liveScope,
     ir,
     findings,
     score: scoreCompatibility(ir, findings),

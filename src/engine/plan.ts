@@ -12,10 +12,15 @@ import { mergeJsonSettingsFileDetailed, normalizeOpenCodeConfig } from "../emitt
 import {
   classifyRule,
   enforcementFindings,
+  mapOpenCodeRules,
   orderOpenCodePermissions,
+  parsePermissionRule,
   permissionRules,
+  type EnforcementResult,
   type OpenCodePermissionRule,
+  type PermissionRule,
 } from "../permissions/enforce.js";
+import { codexFilesystemPaths, type PathScope } from "../permissions/paths.js";
 import { pathExists } from "../fsutil.js";
 import { mergeManagedOpenCode } from "./managed-state.js";
 import { mapClaudePermissionToCodex } from "../codex-rules.js";
@@ -35,6 +40,7 @@ import type {
   BackendId,
   MigrationPlan,
   OpenCodeVersionRequest,
+  PermissionSet,
   PlanItem,
   PlannedFile,
   PresetId,
@@ -158,10 +164,10 @@ export async function planMigration(
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
   findings.push(...targetFidelityFindings(scan, targets, plannedFiles));
-  let enforcement = permissionRules(scan.ir.permissions).flatMap((rule) =>
+  let enforcement = scopedPermissionRules(scan.ir).flatMap(({ rule, scope }) =>
     targets
       .filter((target): target is "opencode" | "codex" | "cursor" => target === "opencode" || target === "codex" || target === "cursor")
-      .map((target) => classifyRule(rule, target)),
+      .map((target) => classifyRule(rule, target, { scope })),
   );
   if (targets.includes("codex") && scan.ir.scope !== "global") {
     const userCodex = await readUserCodexConflicts(scan.ir.homeDir);
@@ -184,6 +190,7 @@ export async function planMigration(
       );
     }
   }
+  enforcement = requireEmittedDenies(enforcement, plannedFiles, scan.ir);
   findings.push(...enforcementFindings(enforcement));
   for (const warning of mergeWarnings) {
     findings.push({
@@ -476,7 +483,7 @@ async function readUserCodexConflicts(homeDir: string): Promise<{ path: string; 
     if (typeof parsed.sandbox_mode === "string") {
       return { path: configPath, key: "sandbox_mode" };
     }
-    if (typeof parsed.default_permissions === "string") {
+    if (typeof parsed.default_permissions === "string" && parsed.default_permissions !== "rigswap") {
       return { path: configPath, key: "default_permissions" };
     }
   } catch {
@@ -502,4 +509,107 @@ async function retargetToolFindings(scan: ScanResult, targets: TargetId[]): Prom
   const retained = scan.findings.filter((finding) => finding.id !== "harness-tool-name");
   const relinted = await lintProject(scan.ir, { targets });
   return [...retained, ...relinted.filter((finding) => finding.id === "harness-tool-name")];
+}
+
+function emptyPermissions(): PermissionSet {
+  return { allow: [], ask: [], deny: [] };
+}
+
+function permissionCount(permissions: PermissionSet | undefined): number {
+  if (!permissions) {
+    return 0;
+  }
+  return permissions.allow.length + permissions.ask.length + permissions.deny.length;
+}
+
+function scopedPermissionRules(ir: ProjectIR): Array<{ rule: PermissionRule; scope: PathScope }> {
+  if (ir.scope === "all") {
+    const repo = ir.repoPermissions ?? emptyPermissions();
+    const global = ir.globalPermissions ?? emptyPermissions();
+    if (permissionCount(repo) + permissionCount(global) === 0) {
+      return permissionRules(ir.permissions).map((rule) => ({ rule, scope: "project" as const }));
+    }
+    return [
+      ...permissionRules(repo).map((rule) => ({ rule, scope: "project" as const })),
+      ...permissionRules(global).map((rule) => ({ rule, scope: "user" as const })),
+    ];
+  }
+  const scope: PathScope = ir.scope === "global" ? "user" : "project";
+  return permissionRules(ir.permissions).map((rule) => ({ rule, scope }));
+}
+
+function requireEmittedDenies(
+  results: EnforcementResult[],
+  files: PlannedFile[],
+  ir: ProjectIR,
+): EnforcementResult[] {
+  return results.map((item) => {
+    if (item.effect !== "deny" || item.status !== "ENFORCED") {
+      return item;
+    }
+    if (denyWasEmitted(item, files, ir)) {
+      return item;
+    }
+    return {
+      ...item,
+      status: "UNENFORCED",
+      note: "No deny entry was written to the target config.",
+    };
+  });
+}
+
+function denyWasEmitted(item: EnforcementResult, files: PlannedFile[], ir: ProjectIR): boolean {
+  const scope = scopeForRule(item.rule, ir);
+  const parsed = parsePermissionRule(item.rule, "deny");
+  const haystack = files
+    .filter((file) => fileBelongsToTarget(file, item.target))
+    .map((file) => file.content)
+    .join("\n");
+  if (!haystack) {
+    return false;
+  }
+  if (item.target === "opencode") {
+    const mapped = mapOpenCodeRules(parsed, scope).filter((rule) => rule.effect === "deny");
+    if (mapped.length === 0) {
+      return false;
+    }
+    return mapped.every((rule) => haystack.includes(rule.resource) && /deny/.test(haystack));
+  }
+  if (item.target === "codex") {
+    if (parsed.tool === "Read" || parsed.tool === "Edit" || parsed.tool === "Write") {
+      if (!parsed.pattern) {
+        return false;
+      }
+      const mapped = codexFilesystemPaths(parsed.pattern, scope);
+      const paths = [...mapped.absolute, ...mapped.workspace];
+      return paths.length > 0 && paths.every((entry) => haystack.includes(entry) && haystack.includes("deny"));
+    }
+    return /forbidden/.test(haystack);
+  }
+  return /deny/.test(haystack);
+}
+
+function scopeForRule(rule: string, ir: ProjectIR): PathScope {
+  if (ir.scope === "global") {
+    return "user";
+  }
+  if (ir.scope === "all" && (ir.globalPermissions?.deny.includes(rule) || ir.globalPermissions?.ask.includes(rule) || ir.globalPermissions?.allow.includes(rule))) {
+    if (!(ir.repoPermissions?.deny.includes(rule) || ir.repoPermissions?.ask.includes(rule) || ir.repoPermissions?.allow.includes(rule))) {
+      return "user";
+    }
+  }
+  return "project";
+}
+
+function fileBelongsToTarget(file: PlannedFile, target: string): boolean {
+  if (file.target === target) {
+    return true;
+  }
+  if (target === "opencode") {
+    return file.path.includes("opencode") || file.path.includes(".opencode/");
+  }
+  if (target === "codex") {
+    return file.path.includes(".codex") || file.path.includes("codex");
+  }
+  return file.path.includes(target);
 }

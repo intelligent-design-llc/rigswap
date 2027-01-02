@@ -5,11 +5,14 @@ import {
   codexFilesystemPaths,
   openCodePathResources,
   pathMatchMatrix,
+  type PathScope,
 } from "./paths.js";
 
-export function claudePathMatches(pattern: string, sample: string): boolean {
-  return matchClaudePath(pattern, sample, { effect: "deny" });
+export function claudePathMatches(pattern: string, sample: string, options: { scope?: PathScope } = {}): boolean {
+  return matchClaudePath(pattern, sample, { effect: "deny", ...(options.scope ? { scope: options.scope } : {}) });
 }
+
+export type { PathScope };
 
 export type EnforcementStatus = "ENFORCED" | "PARTIAL" | "UNENFORCED";
 
@@ -86,12 +89,17 @@ export function openCodeDecision(
   return decision;
 }
 
-export function classifyRule(rule: PermissionRule, target: "opencode" | "codex" | "cursor"): EnforcementResult {
+export function classifyRule(
+  rule: PermissionRule,
+  target: "opencode" | "codex" | "cursor",
+  options: { scope?: PathScope } = {},
+): EnforcementResult {
+  const scope = options.scope ?? "project";
   if (target === "opencode") {
-    return classifyOpenCode(rule);
+    return classifyOpenCode(rule, scope);
   }
   if (target === "codex") {
-    return classifyCodex(rule);
+    return classifyCodex(rule, scope);
   }
   return classifyCursor(rule);
 }
@@ -104,9 +112,9 @@ export function mapOpenCodeRule(rule: PermissionRule): OpenCodePermissionRule {
   };
 }
 
-export function mapOpenCodeRules(rule: PermissionRule): OpenCodePermissionRule[] {
+export function mapOpenCodeRules(rule: PermissionRule, scope: PathScope = "project"): OpenCodePermissionRule[] {
   if (rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") {
-    const resources = rule.pattern ? openCodePathResources(rule.pattern, rule.effect) : ["*"];
+    const resources = rule.pattern ? openCodePathResources(rule.pattern, rule.effect, scope) : ["*"];
     return (resources.length > 0 ? resources : [openCodeResource(rule)]).map((resource) => ({
       action: openCodeAction(rule.tool),
       resource,
@@ -189,24 +197,24 @@ export function enforcementFindings(results: EnforcementResult[]): Array<{
     }));
 }
 
-function classifyOpenCode(rule: PermissionRule): EnforcementResult {
+function classifyOpenCode(rule: PermissionRule, scope: PathScope): EnforcementResult {
   if ((rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") && rule.pattern) {
-    const resources = openCodePathResources(rule.pattern, rule.effect);
+    const resources = openCodePathResources(rule.pattern, rule.effect, scope);
     if (resources.length === 0) {
       return {
         rule: rule.raw,
         effect: rule.effect,
         target: "opencode",
         status: "UNENFORCED",
-        unblocked: sampleCommands(rule),
+        unblocked: sampleCommands(rule, scope),
         note: "OpenCode checks worktree-relative paths, so home, absolute, or escaping path rules do not match the emitted resource.",
       };
     }
   }
-  const mapped = mapOpenCodeRules(rule);
-  const samples = sampleCommands(rule);
+  const mapped = mapOpenCodeRules(rule, scope);
+  const samples = sampleCommands(rule, scope);
   const mismatches = samples.filter((sample) => {
-    const claude = ruleMatchesSample(rule, sample);
+    const claude = ruleMatchesSample(rule, sample, scope);
     const openCode = openCodeDecision(mapped, mapped[0]?.action ?? "read", sample) === rule.effect;
     return claude !== openCode;
   });
@@ -230,17 +238,17 @@ function classifyOpenCode(rule: PermissionRule): EnforcementResult {
   };
 }
 
-function classifyCodex(rule: PermissionRule): EnforcementResult {
+function classifyCodex(rule: PermissionRule, scope: PathScope): EnforcementResult {
   if (rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") {
     if (!rule.pattern) {
-      return unenforced(rule, "codex", "Codex filesystem profiles need a path.");
+      return unenforced(rule, "codex", "Codex filesystem profiles need a path.", scope);
     }
-    const mapped = codexFilesystemPaths(rule.pattern);
+    const mapped = codexFilesystemPaths(rule.pattern, scope);
     if (mapped.skipped || (mapped.absolute.length === 0 && mapped.workspace.length === 0)) {
-      return unenforced(rule, "codex", mapped.skipped ?? "Codex filesystem profiles need a safe path.");
+      return unenforced(rule, "codex", mapped.skipped ?? "Codex filesystem profiles need a safe path.", scope);
     }
-    const samples = sampleCommands(rule);
-    const unblocked = samples.filter((sample) => ruleMatchesSample(rule, sample) && !codexPathBlocked(mapped, sample));
+    const samples = sampleCommands(rule, scope);
+    const unblocked = samples.filter((sample) => ruleMatchesSample(rule, sample, scope) && !codexPathBlocked(mapped, sample));
     if (rule.tool !== "Read") {
       return {
         rule: rule.raw,
@@ -272,11 +280,11 @@ function classifyCodex(rule: PermissionRule): EnforcementResult {
   }
   const prefix = codexPrefixFor(rule) ?? codexPartialPrefix(rule);
   if (!prefix) {
-    return unenforced(rule, "codex", "Codex execpolicy matches ordered literal prefixes and cannot express this rule.");
+    return unenforced(rule, "codex", "Codex execpolicy matches ordered literal prefixes and cannot express this rule.", scope);
   }
-  const samples = sampleCommands(rule);
-  const unblocked = samples.filter((sample) => ruleMatchesSample(rule, sample) && !codexPrefixMatches(prefix, tokenize(sample)));
-  const broader = samples.filter((sample) => !ruleMatchesSample(rule, sample) && codexPrefixMatches(prefix, tokenize(sample)));
+  const samples = sampleCommands(rule, scope);
+  const unblocked = samples.filter((sample) => ruleMatchesSample(rule, sample, scope) && !codexPrefixMatches(prefix, tokenize(sample)));
+  const broader = samples.filter((sample) => !ruleMatchesSample(rule, sample, scope) && codexPrefixMatches(prefix, tokenize(sample)));
   if (unblocked.length === 0 && broader.length === 0) {
     return {
       rule: rule.raw,
@@ -312,26 +320,26 @@ function classifyCursor(rule: PermissionRule): EnforcementResult {
   };
 }
 
-function unenforced(rule: PermissionRule, target: EnforcementResult["target"], note: string): EnforcementResult {
-  return { rule: rule.raw, effect: rule.effect, target, status: "UNENFORCED", unblocked: sampleCommands(rule), note };
+function unenforced(rule: PermissionRule, target: EnforcementResult["target"], note: string, scope: PathScope = "project"): EnforcementResult {
+  return { rule: rule.raw, effect: rule.effect, target, status: "UNENFORCED", unblocked: sampleCommands(rule, scope), note };
 }
 
-function ruleMatchesSample(rule: PermissionRule, sample: string): boolean {
+function ruleMatchesSample(rule: PermissionRule, sample: string, scope: PathScope = "project"): boolean {
   if (rule.tool === "Bash") {
     return claudeBashMatches(rule.pattern, sample);
   }
   if (!rule.pattern) {
     return true;
   }
-  return matchClaudePath(rule.pattern, sample, { effect: rule.effect });
+  return matchClaudePath(rule.pattern, sample, { effect: rule.effect, scope });
 }
 
-function sampleCommands(rule: PermissionRule): string[] {
+function sampleCommands(rule: PermissionRule, scope: PathScope = "project"): string[] {
   if (rule.tool !== "Bash") {
     if (!rule.pattern) {
       return ["sample"];
     }
-    return pathMatchMatrix(rule.pattern, rule.effect);
+    return pathMatchMatrix(rule.pattern, rule.effect, scope);
   }
   const base = (rule.pattern ?? "*").replace(/:\*$/, "").replace(/\*$/, "").trim() || "command";
   return [

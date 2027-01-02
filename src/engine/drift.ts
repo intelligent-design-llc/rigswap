@@ -44,6 +44,7 @@ export async function detectDrift(
   const state = await readSyncState(workspace.root);
   const scan = await scanFromManifest(workspace.root, loaded.resolved, workspace.homeDir, {
     manifestPath: workspace.manifestPath,
+    scope: workspace.global ? "global" : workspace.scanScope,
   });
   let plan = await planMigration(scan, {
     preset: loaded.resolved.preset,

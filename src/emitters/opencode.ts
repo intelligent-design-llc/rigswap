@@ -13,6 +13,7 @@ import {
   type BackendPreset,
 } from "../mappers.js";
 import type { OpenCodeVersion, PlanItem, PlannedFile, ProjectIR } from "../types.js";
+import type { PathScope } from "../permissions/paths.js";
 import {
   isRemoteTransport,
   mapMcpArgs,
@@ -58,11 +59,18 @@ export async function emitOpenCode(
     ),
   );
   const globalServers = ir.scope === "all" ? ir.mcpServers.filter((server) => server.source.scope === "global") : [];
-  if (ir.scope === "all" && (globalServers.length > 0 || ir.instructions.some((doc) => doc.source.scope === "global"))) {
+  const globalPermissions = ir.globalPermissions ?? { allow: [], ask: [], deny: [] };
+  const hasGlobalPermissions =
+    globalPermissions.allow.length + globalPermissions.ask.length + globalPermissions.deny.length > 0;
+  if (
+    ir.scope === "all" &&
+    (globalServers.length > 0 || ir.instructions.some((doc) => doc.source.scope === "global") || hasGlobalPermissions)
+  ) {
     const globalConfig = buildOpenCodeConfig(
-      { ...ir, mcpServers: globalServers, permissions: ir.globalPermissions ?? { allow: [], ask: [], deny: [] } },
+      { ...ir, mcpServers: globalServers, permissions: globalPermissions },
       backend,
       version,
+      "user",
     );
     const globalPath = path.join(ir.homeDir, ".config", "opencode", "opencode.json");
     files.push({
@@ -146,10 +154,13 @@ export async function emitOpenCode(
     }
   }
 
-  const projectDenies = projectDenyPermissions(ir.permissions);
+  const projectDenies = [
+    ...projectDenyPermissions(ir.scope === "all" ? (ir.repoPermissions ?? ir.permissions) : ir.permissions, ir.scope === "global" ? "user" : "project"),
+    ...(ir.scope === "all" ? projectDenyPermissions(ir.globalPermissions ?? { allow: [], ask: [], deny: [] }, "user") : []),
+  ];
   for (const agent of ir.agents) {
     const dest = agentDestination(ir, agent.source.scope, agent.name);
-    const permissions = mapAgentToolsToPermissions(agent.tools, projectDenies, version);
+    const permissions = mapAgentToolsToPermissions(agent.tools, projectDenies, version, agent.source.scope === "global" ? "user" : "project");
     const frontmatter: Record<string, unknown> = {
       description: agent.description ?? agent.name,
       mode: "subagent",
@@ -202,10 +213,11 @@ function buildOpenCodeConfig(
   ir: ProjectIR,
   backend: BackendPreset,
   version: OpenCodeVersion,
+  scope: PathScope = ir.scope === "global" ? "user" : "project",
 ): Record<string, unknown> {
   const servers = buildMcpServers(ir);
   const defaultTier = logicalTierFromModel(ir.model);
-  const permissions = mapPermissions(ir.permissions).map((rule) =>
+  const permissions = mapPermissions(ir.permissions, scope).map((rule) =>
     version === "v1"
       ? { ...rule, action: rule.action === "shell" ? "bash" : rule.action === "subagent" ? "task" : rule.action }
       : rule,

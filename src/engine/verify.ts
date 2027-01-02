@@ -176,7 +176,10 @@ async function verifyPermissionEnforcement(
     const manifestText = await readTextIfExists(workspace.manifestPath);
     if (manifestText) {
       const loaded = await loadHarness(workspace.manifestPath, { root, ...(offline ? { offline: true } : {}) });
-      const scan = await scanFromManifest(root, loaded.resolved, workspace.homeDir, { manifestPath: workspace.manifestPath });
+      const scan = await scanFromManifest(root, loaded.resolved, workspace.homeDir, {
+        manifestPath: workspace.manifestPath,
+        scope: workspace.global ? "global" : workspace.scanScope,
+      });
       const plan = await planMigration(scan, {
         preset: loaded.resolved.preset,
         backend: loaded.resolved.backend.id,
@@ -185,18 +188,25 @@ async function verifyPermissionEnforcement(
       });
       return (plan.enforcement ?? []).map(toClassifyResult);
     }
-    const scan = await scanProject(root, "repo", workspace.homeDir, "auto");
+    const scanScope = workspace.global ? "global" : workspace.scanScope;
+    const scanRoot = workspace.global ? workspace.homeDir : root;
+    const scan = await scanProject(scanRoot, scanScope, workspace.homeDir, "auto");
     const targets: string[] = [];
     if (await pathExists(path.join(root, "opencode.json"))) targets.push("opencode");
     if (await pathExists(path.join(root, ".codex", "config.toml"))) targets.push("codex");
     if (await pathExists(path.join(root, ".cursor", "cli.json"))) targets.push("cursor");
-    if (targets.length === 0) {
+    if (scanScope === "all" || scanScope === "global") {
+      if (await pathExists(path.join(workspace.homeDir, ".config", "opencode", "opencode.json"))) targets.push("opencode");
+      if (await pathExists(path.join(workspace.homeDir, ".codex", "config.toml"))) targets.push("codex");
+    }
+    const uniqueTargets = [...new Set(targets)];
+    if (uniqueTargets.length === 0) {
       return [];
     }
     const plan = await planMigration(scan, {
       preset: "portable-all",
       backend: "llama-swap",
-      target: targets.join(","),
+      target: uniqueTargets.join(","),
     });
     return (plan.enforcement ?? []).map(toClassifyResult);
   } catch {

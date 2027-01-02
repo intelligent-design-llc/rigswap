@@ -4,7 +4,7 @@ import { readManagedState } from "../engine/managed-state.js";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { filesystemPathFromRule, renderCodexPrefixRules } from "../codex-rules.js";
-import { codexFilesystemPaths } from "../permissions/paths.js";
+import { codexFilesystemPaths, type PathScope } from "../permissions/paths.js";
 import { codexPartialPrefix, codexPrefixFor, parsePermissionRule } from "../permissions/enforce.js";
 import { stringifyFrontmatter } from "../frontmatter.js";
 import { envVarNameFromRef, looksLikeSecretValue, placeholderEnvName } from "../secrets.js";
@@ -37,7 +37,7 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
   };
 
   const projectPermissions = permissionsForScope(ir, "project");
-  applyCodexPermissions(tomlDoc, projectPermissions);
+  applyCodexPermissions(tomlDoc, projectPermissions, ir.scope === "global" ? "user" : "project");
 
   const projectServers = serversForScope(ir, "project");
   if (projectServers.length > 0) {
@@ -134,7 +134,16 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
   });
 
   const globalServers = serversForScope(ir, "global");
-  if (ir.scope === "all" && (globalServers.length > 0 || globalAgents.length > 0 || ir.instructions.some((doc) => doc.source.scope === "global"))) {
+  const globalPermissions = permissionsForScope(ir, "global");
+  const hasGlobalPermissions =
+    globalPermissions.allow.length + globalPermissions.ask.length + globalPermissions.deny.length > 0;
+  if (
+    ir.scope === "all" &&
+    (globalServers.length > 0 ||
+      globalAgents.length > 0 ||
+      ir.instructions.some((doc) => doc.source.scope === "global") ||
+      hasGlobalPermissions)
+  ) {
     const globalToml: Record<string, unknown> = {
       model: defaultTier,
       model_provider: "litellm",
@@ -154,8 +163,7 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     if (globalServers.length > 0) {
       globalToml.mcp_servers = mapCodexServers(globalServers);
     }
-    const globalPermissions = permissionsForScope(ir, "global");
-    applyCodexPermissions(globalToml, globalPermissions);
+    applyCodexPermissions(globalToml, globalPermissions, "user");
     const globalRules = renderCodexRules(globalPermissions);
     if (globalRules) {
       files.push({
@@ -259,7 +267,7 @@ function serversForScope(ir: ProjectIR, which: "project" | "global"): McpServer[
     return ir.mcpServers.filter((server) => (which === "global" ? server.source.scope === "global" : server.source.scope !== "global"));
   }
   if (ir.scope === "global") {
-    return which === "global" ? ir.mcpServers : [];
+    return ir.mcpServers;
   }
   return which === "global" ? [] : ir.mcpServers;
 }
@@ -332,7 +340,11 @@ function mapCodexServers(servers: McpServer[]): Record<string, unknown> {
   return mcpServers;
 }
 
-function applyCodexPermissions(tomlDoc: Record<string, unknown>, permissions: ProjectIR["permissions"]): void {
+function applyCodexPermissions(
+  tomlDoc: Record<string, unknown>,
+  permissions: ProjectIR["permissions"],
+  scope: PathScope = "project",
+): void {
   if (!hasPermissionRules(permissions)) {
     return;
   }
@@ -344,7 +356,7 @@ function applyCodexPermissions(tomlDoc: Record<string, unknown>, permissions: Pr
   for (const rule of permissions.deny) {
     const deniedPath = filesystemPathFromRule(rule);
     if (!deniedPath) continue;
-    const mapped = codexFilesystemPaths(deniedPath);
+    const mapped = codexFilesystemPaths(deniedPath, scope);
     for (const absolute of mapped.absolute) {
       filesystem[absolute] = "deny";
     }
