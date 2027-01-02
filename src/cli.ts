@@ -5,11 +5,12 @@ import { runDemo } from "./demo.js";
 import { diffPlan } from "./engine/diff.js";
 import { detectDrift, formatDrift } from "./engine/drift.js";
 import { formatDoctor, runDoctor } from "./engine/doctor.js";
+import { relocatePlanForGlobal } from "./engine/global-paths.js";
 import { initHarness } from "./engine/init.js";
 import { formatInspect, inspectHarness } from "./engine/inspect.js";
 import { migratePlan } from "./engine/migrate.js";
 import { parseBackend, parseFrom, parseOpenCodeVersionFlag, parsePreset, parseScope } from "./engine/options.js";
-import { planMigration } from "./engine/plan.js";
+import { mergeExistingManagedMarkdown, planMigration } from "./engine/plan.js";
 import { formatPull, pullHarness } from "./engine/pull.js";
 import { rollbackAll, rollbackMigration } from "./engine/rollback.js";
 import { scanProject } from "./engine/scan.js";
@@ -53,6 +54,7 @@ interface SharedFlags {
 }
 
 export async function runCli(argv = process.argv): Promise<number> {
+  process.exitCode = 0;
   const program = new Command();
   program
     .name("rigswap")
@@ -111,6 +113,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("plan")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
     .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp")
     .option("--targets <csv>", "alias for --target")
@@ -128,8 +132,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write(flags.json ? jsonDump(inspected) : formatInspect(inspected));
         return;
       }
-      const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
-      const plan = await planMigration(scan, planOptions(flags));
+      const plan = await planFromFlags(targetPath, flags);
       const diffs = await diffPlan(plan);
       if (flags.json) {
         process.stdout.write(jsonDump({ plan: summarizePlan(plan), diffs }));
@@ -145,6 +148,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("diff")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
     .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp")
     .option("--targets <csv>", "alias for --target")
@@ -155,8 +160,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--rewrite-tools", "rewrite harness-specific tool names in planned target files")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
-      const plan = await planMigration(scan, planOptions(flags));
+      const plan = await planFromFlags(targetPath, flags);
       const diffs = await diffPlan(plan);
       if (flags.json) {
         process.stdout.write(jsonDump(diffs));
@@ -170,6 +174,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("migrate")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
     .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp")
     .option("--targets <csv>", "alias for --target")
@@ -185,10 +191,12 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (!flags.dryRun && !flags.yes) {
         throw new UsageError("Refusing to migrate without --yes or --dry-run.");
       }
-      const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
-      const plan = await planMigration(scan, planOptions(flags));
+      const plan = await planFromFlags(targetPath, flags);
       writeOpenCodeNote(plan.opencodeVersionNote, Boolean(flags.json));
-      const result = await migratePlan(plan, { dryRun: Boolean(flags.dryRun) });
+      const result = await migratePlan(plan, {
+        dryRun: Boolean(flags.dryRun),
+        skipGitignore: Boolean(flags.global) || parseScope(flags.scope) === "global",
+      });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
       } else if (result.dryRun) {
@@ -272,6 +280,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         const result = await rollbackAll(root, {
           removeManifest: Boolean(flags.removeManifest),
           manifestPath: workspace.manifestPath,
+          homeDir: workspace.homeDir,
         });
         if (flags.json) {
           process.stdout.write(jsonDump(result));
@@ -293,6 +302,7 @@ export async function runCli(argv = process.argv): Promise<number> {
       const result = await rollbackMigration(
         looksLikePath ? backupId : root,
         looksLikePath ? undefined : backupId,
+        workspace.homeDir,
       );
       if (flags.json) {
         process.stdout.write(jsonDump(result));
@@ -629,6 +639,12 @@ export async function runCli(argv = process.argv): Promise<number> {
       return 2;
     }
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof Error && "code" in error) {
+      const commanderCode = String((error as { code?: string }).code);
+      if (commanderCode === "commander.helpDisplayed" || commanderCode === "commander.version") {
+        return 0;
+      }
+    }
     if (
       /Invalid --/.test(message) ||
       /too many arguments|unknown option|unknown command/i.test(message) ||
@@ -650,6 +666,21 @@ function workspaceFrom(targetPath: string, flags: SharedFlags) {
     ...(flags.scope ? { scope: flags.scope } : {}),
     ...(flags.home ? { home: flags.home } : {}),
   });
+}
+
+async function planFromFlags(targetPath: string, flags: SharedFlags) {
+  const workspace = workspaceFrom(targetPath, flags);
+  const scope = workspace.global ? "global" : parseScope(flags.scope);
+  const scanRoot = workspace.global ? workspace.homeDir : targetPath;
+  const scan = await scanProject(scanRoot, scope, workspace.homeDir, parseFrom(flags.from));
+  let plan = await planMigration(scan, planOptions(flags));
+  if (workspace.global || scope === "global") {
+    plan = relocatePlanForGlobal(plan, workspace.homeDir);
+    plan = { ...plan, files: await mergeExistingManagedMarkdown(plan.files), homeDir: workspace.homeDir };
+  } else if (scope === "all") {
+    plan = { ...plan, homeDir: workspace.homeDir };
+  }
+  return plan;
 }
 
 function planOptions(flags: SharedFlags): {

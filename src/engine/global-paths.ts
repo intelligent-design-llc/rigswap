@@ -5,7 +5,13 @@ export function relocatePlanForGlobal(plan: MigrationPlan, homeDir: string): Mig
   const relocated = plan.files.map((file) => relocateFile(file, homeDir, plan.targets));
   const files = dedupeByPath(relocated);
   if (plan.targets.includes("codex")) {
-    const agents = files.find((file) => file.path === ".codex/AGENTS.md" || file.path === ".config/opencode/AGENTS.md" || file.path === "AGENTS.md");
+    const agents = files.find(
+      (file) =>
+        file.path === ".codex/AGENTS.md" ||
+        file.path === ".config/opencode/AGENTS.md" ||
+        file.path === "AGENTS.md" ||
+        file.path === "~/.config/opencode/AGENTS.md",
+    );
     if (agents && !files.some((file) => file.path === ".codex/AGENTS.md")) {
       files.push({
         ...agents,
@@ -37,7 +43,7 @@ function relocateFile(file: PlannedFile, homeDir: string, targets: MigrationPlan
 }
 
 export function relocateRelative(relativePath: string, targets: MigrationPlan["targets"] = []): string {
-  const normalized = relativePath.replace(/\\/g, "/");
+  const normalized = relativePath.replace(/\\/g, "/").replace(/^~\//, "");
   if (normalized === "AGENTS.md") {
     if (targets.includes("codex") && !targets.includes("opencode") && !targets.includes("agents-md")) {
       return ".codex/AGENTS.md";

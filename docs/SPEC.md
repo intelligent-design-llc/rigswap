@@ -5,9 +5,9 @@
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
-`rigswap` is an open-source migration CLI that moves developers off commercial agent rigs (Claude Code, OpenAI Codex CLI, Cursor, Windsurf, GitHub Copilot) into portable, vendor-neutral harnesses (`AGENTS.md`, OpenCode, Aider, Codex / T3 Code, Cursor, Windsurf) and plug-and-play model routing (LiteLLM, `llama-swap`, Ollama, vLLM, OpenRouter, Venice).
+`rigswap` is an open-source migration CLI that moves developers off commercial and open-source agent rigs (Claude Code, OpenAI Codex CLI, Cursor, Windsurf, GitHub Copilot, Cline / Roo Code, Continue.dev, Goose) into portable harnesses (`AGENTS.md`, OpenCode, Aider, Codex / T3 Code, Cursor, Windsurf, Cline, Continue, Goose, Zed, Amp) and plug-and-play model routing (LiteLLM, `llama-swap`, Ollama, vLLM, OpenRouter, Venice).
 
-Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, or GitHub/Microsoft.
+Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/Microsoft, Cline, Continue.dev, or Block/Goose.
 
 This document updates the earlier working-name draft (`offclaude` / `declaude`) to the locked project name `rigswap`.
 
@@ -44,7 +44,7 @@ Principles:
 | `~/.claude/CLAUDE.md` | `~/.config/opencode/AGENTS.md` | `~/.codex/AGENTS.md` | — | Exact (`--scope global\|all`) |
 | `.claude/rules/*.md` | nested `AGENTS.md` or scoped sections | nested `AGENTS.md` | — | Partial |
 | `.claude/commands/*.md` | `.opencode/commands/` | documented workflows | — | Exact / Partial |
-| `.claude/skills/*/SKILL.md` | `.opencode/skills/` | portable `SKILL.md` | — | Exact core |
+| `.claude/skills/*/SKILL.md` | `.opencode/skills/` | `.agents/skills/` | — | Exact core |
 | `.claude/agents/*.md` | `.opencode/agents/` | role prompts | tier alias | Partial |
 | `.mcp.json` | OpenCode V2 `mcp.servers` or V1 `mcp` map | `.codex/config.toml` `[mcp_servers]` | — | Exact |
 | settings permissions | OpenCode `permissions` | approval / sandbox notes | — | Partial |
@@ -89,8 +89,13 @@ Backends: `llama-swap` (`:8081/v1`), Ollama (`:11434/v1`), vLLM (`:8000/v1`), Op
 | `rigswap drift [path]` | No |
 | `rigswap doctor [path]` | Only with `--apply` |
 | `rigswap wizard` / `rigswap demo` | Wizard yes after confirm; demo writes a sandbox copy |
+| `rigswap schema` | No, unless `--out` |
+| `rigswap inspect [path]` | No |
+| `rigswap pull [path]` | Yes, updates `rigswap.yaml` |
+| `rigswap watch [path]` | Yes, syncs on change |
+| `rigswap worktree sync [path]` | Yes, syncs each git worktree |
 
-Flags: `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or CSV, `--target` / `--targets <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`, `--rewrite-tools`.
+Flags: `--scope repo\|global\|all`, `--global`, `--home`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or CSV, `--target` / `--targets <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`, `--rewrite-tools`. `--help` and `--version` exit `0`.
 
 Presets: `portable-all` (default), `open-source`, `open-source-all`, `opencode-litellm`, `codex-local`, `cursor`, `aider`, `windsurf`, `cline`, `continue`, `goose`.
 
@@ -104,11 +109,11 @@ Exit codes: `0` OK, `1` runtime/parse/verify error or `scan` `[error]`-level lin
 src/
   cli.ts
   ir via types.ts
-  parsers/{claude,codex,cursor,windsurf,copilot,detect,merge}.ts
+  parsers/{claude,codex,cursor,windsurf,copilot,cline,continue,goose,detect,merge}.ts
   lint.ts
   mappers.ts
-  emitters/{agents-md,opencode,codex,litellm,cursor,aider,windsurf}.ts
-  engine/{scan,plan,diff,migrate,verify,rollback}.ts
+  emitters/{agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp}.ts
+  engine/{scan,plan,diff,migrate,verify,rollback,init,sync,drift,doctor,inspect,pull,watch,worktree}.ts
 ```
 
 Stack: TypeScript, Node 22+, ESM, strict mode.
@@ -127,7 +132,7 @@ v0.8.0 adds harness-specific tool-name lint, opt-in `--rewrite-tools`, and `CLAU
 
 v0.8.1 skips writes when a target resolves to a source through a symlink, hard link, or case-insensitive path; naturalizes tool-name rewrites; prints migrate dry-run diffs; groups verify findings; and documents commands in `AGENTS.md`.
 
-v0.8.2 makes migrate report skipped linked sources, polishes tool-name rewrites, emits Codex `.agents/skills`, checks generated skill Markdown in verify, and reports the 1 MB extends cap after chunked aborts.
+v0.8.2 makes migrate report skipped linked sources, polishes tool-name rewrites, emits Codex `.agents/skills`, checks generated skill Markdown in verify, reports the 1 MB extends cap after chunked aborts, returns exit `0` for `--help` / `--version`, and writes `--global` / `--scope global|all` migrate output under the home directory instead of a literal `~/` folder.
 
 ---
 

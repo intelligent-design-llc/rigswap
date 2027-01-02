@@ -9,6 +9,10 @@
 - Report the 1 MB `extends:` cap even when a chunked download aborts.
 - Emit Codex skills to `.agents/skills/`, matching current Codex CLI skill discovery.
 - Group repeated tool-name warnings, parse symlinked `CLAUDE.md` files, and return exit code 2 for unknown commands.
+- Return exit code 0 for `--help` and `--version`.
+- Accept `--home` / `--global` on `plan`, `diff`, and `migrate`, and write global migrate output under the home directory.
+- Keep `runCli` exit codes from leaking across in-process invocations.
+- Add an end-to-end command × target × source matrix covering idempotency, rollback, JSON, and lifecycle commands.
 
 ## 0.8.1
 

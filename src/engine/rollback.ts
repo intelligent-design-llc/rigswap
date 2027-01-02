@@ -8,7 +8,7 @@ import {
   writeText,
 } from "../fsutil.js";
 import { MANIFEST_FILENAME } from "../harness/manifest.js";
-import { assertPathInsideRoot } from "../pathsafety.js";
+import { assertPathInsideRoot, isPathInsideRoot } from "../pathsafety.js";
 import type { BackupManifest } from "../types.js";
 import { STATE_DIR } from "../version.js";
 
@@ -24,7 +24,7 @@ export interface RollbackAllResult {
   prunedState: boolean;
 }
 
-export async function rollbackMigration(root: string, backupId?: string): Promise<RollbackResult> {
+export async function rollbackMigration(root: string, backupId?: string, homeDir?: string): Promise<RollbackResult> {
   const resolved = path.resolve(root);
   const id = backupId ?? (await latestBackupId(resolved));
   if (!id) {
@@ -36,11 +36,12 @@ export async function rollbackMigration(root: string, backupId?: string): Promis
     throw new Error(`Backup ${id} is missing manifest.json.`);
   }
   const manifest = JSON.parse(manifestText) as BackupManifest;
+  const resolvedHome = homeDir ?? manifest.homeDir;
   const restored: string[] = [];
   const removed: string[] = [];
 
   for (const file of [...manifest.files].reverse()) {
-    const target = assertPathInsideRoot(resolved, path.resolve(resolved, file.path), `rollback target ${file.path}`);
+    const target = resolveRollbackTarget(resolved, file.path, resolvedHome);
     if (file.existed && file.backupPath) {
       const backupFile = assertPathInsideRoot(
         backupRoot,
@@ -61,11 +62,15 @@ export async function rollbackMigration(root: string, backupId?: string): Promis
 
   const dirs = [...(manifest.createdDirs ?? [])].sort((left, right) => right.length - left.length);
   for (const relative of dirs) {
-    const dir = assertPathInsideRoot(resolved, path.resolve(resolved, relative), `rollback directory ${relative}`);
+    const dir = resolveRollbackTarget(resolved, relative, resolvedHome, `rollback directory ${relative}`);
     await removeEmptyDir(dir);
   }
   for (const file of removed) {
-    await pruneEmptyParents(resolved, path.resolve(resolved, file));
+    const target = resolveRollbackTarget(resolved, file, resolvedHome);
+    const pruneRoot = resolvedHome && isPathInsideRoot(resolvedHome, target) && !isPathInsideRoot(resolved, target)
+      ? resolvedHome
+      : resolved;
+    await pruneEmptyParents(pruneRoot, target);
   }
 
   await removeIfExists(backupRoot);
@@ -76,12 +81,12 @@ export async function rollbackMigration(root: string, backupId?: string): Promis
 
 export async function rollbackAll(
   root: string,
-  options: { removeManifest?: boolean; manifestPath?: string } = {},
+  options: { removeManifest?: boolean; manifestPath?: string; homeDir?: string } = {},
 ): Promise<RollbackAllResult> {
   const resolved = path.resolve(root);
   const backups: RollbackResult[] = [];
   while (await latestBackupId(resolved)) {
-    backups.push(await rollbackMigration(resolved));
+    backups.push(await rollbackMigration(resolved, undefined, options.homeDir));
   }
   if (backups.length === 0 && !options.removeManifest) {
     throw new Error("No rigswap backups found in .rigswap/backups/.");
@@ -109,6 +114,23 @@ export async function rollbackAll(
     removedManifest,
     prunedState: !(await pathExists(path.join(resolved, STATE_DIR))),
   };
+}
+
+function resolveRollbackTarget(root: string, filePath: string, homeDir?: string, label = `rollback target ${filePath}`): string {
+  if (filePath.startsWith("~/") || filePath.startsWith("~\\")) {
+    if (!homeDir) {
+      throw new Error(`Backup refers to ${filePath} but no home directory is available.`);
+    }
+    return assertPathInsideRoot(homeDir, path.join(homeDir, filePath.slice(2)), label);
+  }
+  const resolved = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(root, filePath);
+  if (isPathInsideRoot(root, resolved)) {
+    return resolved;
+  }
+  if (homeDir && isPathInsideRoot(homeDir, resolved)) {
+    return resolved;
+  }
+  return assertPathInsideRoot(root, resolved, label);
 }
 
 async function pruneEmptyParents(root: string, filePath: string): Promise<void> {
