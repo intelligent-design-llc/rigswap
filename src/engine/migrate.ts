@@ -3,6 +3,7 @@ import {
   copyFileEnsuringDir,
   ensureDir,
   missingAncestors,
+  normalizeText,
   pathExists,
   readTextIfExists,
   sha256,
@@ -83,7 +84,7 @@ export async function migratePlan(
     const record: BackupManifest["files"][number] = {
       path: file.path,
       existed: current !== undefined,
-      generatedHash: sha256(file.content),
+      generatedHash: sha256(normalizeText(file.content)),
     };
     if (current !== undefined) {
       const backupPath = path.join("files", backupKey(file.path));
@@ -116,7 +117,7 @@ export async function migratePlan(
 async function writeRunManifest(plan: MigrationPlan, backupId: string): Promise<void> {
   const files: Record<string, string> = {};
   for (const file of plan.files) {
-    files[file.path] = sha256(file.content);
+    files[file.path] = sha256(normalizeText(file.content));
   }
   const manifest: RunManifest = {
     version: VERSION,

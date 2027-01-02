@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { normalizeText } from "../fsutil.js";
 import path from "node:path";
 import { stringify as stringifyToml } from "smol-toml";
 import { stringifyFrontmatter } from "../frontmatter.js";
@@ -182,7 +183,7 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     for (const asset of skill.assets) {
       const safeAsset = assertSafeRelativeAssetPath(asset, "skill asset");
       const from = path.join(path.dirname(skill.source.path), asset);
-      const content = await readFile(from, "utf8").catch(() => "");
+      const content = normalizeText(await readFile(from, "utf8").catch(() => ""));
       const mode = await stat(from)
         .then((info) => info.mode & 0o777)
         .catch(() => undefined);

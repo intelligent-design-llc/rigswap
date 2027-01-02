@@ -308,6 +308,20 @@ describe("v0.8.3 QA repros", () => {
     expect(await readFile(statePath, "utf8")).toBe(before);
   });
 
+  it("keeps CRLF skill scripts idempotent and rollback-safe", async () => {
+    const root = await mkTemp("rigswap-083-crlf-script-");
+    await writeFile(path.join(root, "CLAUDE.md"), "# Demo\n");
+    await mkdir(path.join(root, ".claude", "skills", "release", "scripts"), { recursive: true });
+    await writeFile(path.join(root, ".claude", "skills", "release", "SKILL.md"), "---\nname: release\n---\n\nShip it.\n");
+    await writeFile(path.join(root, ".claude", "skills", "release", "scripts", "notes.sh"), "#!/bin/sh\r\necho notes\r\n");
+    expect((await capture(["migrate", root, "--from", "claude", "--target", "opencode,codex", "--backend", "ollama", "--yes"])).code).toBe(0);
+    const again = await capture(["migrate", root, "--from", "claude", "--target", "opencode,codex", "--backend", "ollama", "--yes", "--json"]);
+    expect(again.code).toBe(0);
+    expect((JSON.parse(again.stdout) as { written: string[] }).written).toEqual([]);
+    const rolled = await capture(["rollback", "--path", root, "--yes"]);
+    expect(rolled.code, rolled.stderr || rolled.stdout).toBe(0);
+  });
+
   it("reports version 0.8.3", () => {
     expect(VERSION).toBe("0.8.3");
   });
