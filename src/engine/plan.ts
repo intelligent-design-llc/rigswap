@@ -185,10 +185,12 @@ export async function planMigration(
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
   findings.push(...targetFidelityFindings(scan, targets, plannedFiles));
-  let enforcement = scopedPermissionRules(scan.ir).flatMap(({ rule, scope }) =>
+  const scopedRules = scopedPermissionRules(scan.ir);
+  const webfetchAllows = scopedRules.some(({ rule }) => rule.tool === "WebFetch" && rule.effect === "allow");
+  let enforcement = scopedRules.flatMap(({ rule, scope }) =>
     targets
       .filter((target): target is "opencode" | "codex" | "cursor" => target === "opencode" || target === "codex" || target === "cursor")
-      .map((target) => classifyRule(rule, target, { scope })),
+      .map((target) => classifyRule(rule, target, { scope, opencodeVersion: detection.version, webfetchAllows })),
   );
   if (targets.includes("codex") && scan.ir.scope !== "global") {
     const userCodex = await readUserCodexConflicts(scan.ir.homeDir);
@@ -626,7 +628,7 @@ function requireEmittedDenies(
   });
 }
 
-function denyWasEmitted(item: EnforcementResult, files: PlannedFile[], ir: ProjectIR): boolean {
+export function denyWasEmitted(item: EnforcementResult, files: PlannedFile[], ir: ProjectIR): boolean {
   const scope = scopeForRule(item.rule, ir);
   const parsed = parsePermissionRule(item.rule, "deny");
   const haystack = files
@@ -637,6 +639,9 @@ function denyWasEmitted(item: EnforcementResult, files: PlannedFile[], ir: Proje
     return false;
   }
   if (item.target === "opencode") {
+    if ((parsed.tool === "WebFetch" || parsed.tool === "webfetch") && /"webfetch"\s*:\s*"deny"/.test(haystack)) {
+      return true;
+    }
     const mapped = mapOpenCodeRules(parsed, scope).filter((rule) => rule.effect === "deny");
     if (mapped.length === 0) {
       return false;

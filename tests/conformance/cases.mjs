@@ -66,7 +66,7 @@ export const REPROS = [
   { id: 'R5-2', title: '--global keeps existing user-level OpenCode denies' },
   { id: 'R5-3', title: 'Project V2 opencode.json migrated to V1 keeps its denies' },
   { id: 'R5-4', title: 'sync --scope all works when ~/.claude/CLAUDE.md is absent' },
-  { id: 'R5-5', title: 'sync --global finds the project rigswap.yaml' },
+  { id: 'R5-5', title: 'sync --global does not fall back to a project rigswap.yaml' },
   { id: 'R6-1', title: 'V1 output never uses an object for webfetch (OpenCode V1 rejects it)', needs: ['opencode'] },
   { id: 'R6-2', title: 'sync --scope all --opencode-version v2 keeps the project denies' },
   { id: 'R6-3', title: 'sync --global does not write project-level target files' },

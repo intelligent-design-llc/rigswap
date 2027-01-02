@@ -75,18 +75,16 @@ describe("v0.8.5 round-5 OpenCode merge QA", () => {
     expect(await readOptional(path.join(home, ".config", "opencode", "opencode.json"))).toMatch(/\.env/);
   });
 
-  it("sync --global after project init finds the project rigswap.yaml or explains which command to run", async () => {
+  it("sync --global after project init does not fall back to the project rig", async () => {
     const home = await mkTemp("rigswap-085-r5-sync-global-");
     const root = path.join(home, "project");
     await mkdir(path.join(root, ".claude"), { recursive: true });
     await writeFile(path.join(root, "CLAUDE.md"), "# Demo\n");
     expect((await capture(["init", root, "--yes", "--from", "claude", "--target", "opencode", "--home", home, "--backend", "ollama"])).code).toBe(0);
     const synced = await capture(["sync", root, "--global", "--home", home, "--yes"]);
-    if (synced.code !== 0) {
-      expect(synced.stderr + synced.stdout).toMatch(/init --global|project rigswap\.yaml|sync without --global/i);
-    } else {
-      expect(await readOptional(path.join(root, "opencode.json"))).not.toBe("");
-    }
+    expect(synced.code).not.toBe(0);
+    expect(synced.stderr + synced.stdout).toMatch(/init --global|user-level/i);
+    expect(await readOptional(path.join(root, "opencode.json"))).toBe("");
   });
 
   it("verify ignores a V2 opencode.json in a parent directory", async () => {

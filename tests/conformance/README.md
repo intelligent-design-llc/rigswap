@@ -55,6 +55,6 @@ describe("conformance", () => {
 
 For per-case vitest results, export the case loops from `run.mjs` and use `it.each` over the tables in `cases.mjs`, with `it.skipIf(!OPENCODE)` / `it.skipIf(!CODEX)`. The full run takes several minutes with real binaries, so run it as a separate CI job or raise the default `testTimeout`.
 
-## Current results at 9f5c95e
+## Current results
 
-The last completed full run: 104 cases, 88 pass, 16 fail. The failures are triaged in `../REPORT.md`. Several product checks intentionally fail until the corresponding bugs are fixed.
+A full run with OpenCode 1.19.6 and Codex 0.180.0 is expected to pass. Cases that need a missing binary are reported as SKIP. The default vitest suite skips `conformance.test.ts` unless `RIGSWAP_CONFORMANCE=1`.

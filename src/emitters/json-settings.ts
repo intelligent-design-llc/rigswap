@@ -1,4 +1,5 @@
 import { readTextIfExists } from "../fsutil.js";
+import { collapseV1Webfetch } from "../mappers.js";
 
 export interface JsonMergeResult {
   content: string;
@@ -57,6 +58,8 @@ export function normalizeOpenCodeConfig(
   next.mcp = normalizeMcpToV1(next.mcp);
   if (rules.length > 0) {
     next.permission = permissionsArrayToV1(orderCollectedRules(rules));
+  } else if (isPlainObject(next.permission)) {
+    next.permission = sanitizeV1Permission(next.permission);
   }
   delete next.permissions;
   if (next.providers !== undefined && next.provider === undefined) {
@@ -210,13 +213,18 @@ function permissionObjectToV2(permission: unknown): unknown[] {
 
 function permissionsArrayToV1(permissions: unknown[]): Record<string, unknown> {
   const result: Record<string, unknown> = {};
+  const webfetch: Array<{ resource: string; effect: "allow" | "ask" | "deny" }> = [];
   for (const item of permissions) {
     if (!isPlainObject(item) || typeof item.action !== "string") {
       continue;
     }
     const action = item.action === "shell" ? "bash" : item.action === "subagent" ? "task" : item.action;
     const resource = typeof item.resource === "string" ? item.resource : "*";
-    const effect = typeof item.effect === "string" ? item.effect : "ask";
+    const effect = item.effect === "allow" || item.effect === "deny" || item.effect === "ask" ? item.effect : "ask";
+    if (action === "webfetch") {
+      webfetch.push({ resource, effect });
+      continue;
+    }
     const current = result[action];
     if (resource === "*") {
       if (isPlainObject(current)) {
@@ -231,7 +239,36 @@ function permissionsArrayToV1(permissions: unknown[]): Record<string, unknown> {
     table[resource] = effect;
     result[action] = table;
   }
-  return result;
+  const collapsed = collapseV1Webfetch(webfetch);
+  if (collapsed) {
+    result.webfetch = collapsed;
+  }
+  return sanitizeV1Permission(result);
+}
+
+function sanitizeV1Permission(permission: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...permission };
+  const webfetch = next.webfetch;
+  if (webfetch === undefined || typeof webfetch === "string") {
+    return next;
+  }
+  if (!isPlainObject(webfetch)) {
+    delete next.webfetch;
+    return next;
+  }
+  const entries: Array<{ resource: string; effect: "allow" | "ask" | "deny" }> = [];
+  for (const [resource, effect] of Object.entries(webfetch)) {
+    if (effect === "allow" || effect === "ask" || effect === "deny") {
+      entries.push({ resource, effect });
+    }
+  }
+  const collapsed = collapseV1Webfetch(entries);
+  if (collapsed) {
+    next.webfetch = collapsed;
+  } else {
+    delete next.webfetch;
+  }
+  return next;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

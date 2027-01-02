@@ -323,7 +323,7 @@ describe("v0.8.3 QA repros", () => {
     expect(rolled.code, rolled.stderr || rolled.stdout).toBe(0);
   });
 
-  it("reports version 0.8.5", async () => {
+  it("reports version 0.9.0", async () => {
     expect(VERSION).toBe(await packageVersion());
   });
 });

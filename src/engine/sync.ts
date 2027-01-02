@@ -110,13 +110,8 @@ async function resolveSyncWorkspace(targetPath: string, options: HarnessCommandO
   if (!workspace.global || (await pathExists(workspace.manifestPath))) {
     return workspace;
   }
-  const projectRoot = path.resolve(targetPath);
-  const projectManifest = path.join(projectRoot, MANIFEST_FILENAME);
-  if (await pathExists(projectManifest)) {
-    return resolveWorkspace(projectRoot, { home: workspace.homeDir });
-  }
   throw new Error(
-    `No rigswap.yaml found at ${workspace.manifestPath}. Run \`rigswap init --global --yes\` for the user-level rig, or \`rigswap sync\` in the project that already has rigswap.yaml.`,
+    `No user-level rigswap.yaml found at ${workspace.manifestPath}. Run \`rigswap init --global --yes\` for the user-level rig. \`sync --global\` only writes user-level targets.`,
   );
 }
 

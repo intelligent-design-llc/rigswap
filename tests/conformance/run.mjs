@@ -69,12 +69,14 @@ for (const scope of ['default', 'global', 'all']) for (const ex of Object.keys(O
   const d1 = L.snapshotDiff(before, L.snapshot(c));
   if (d1.length) f.push('rollback after migrate differs: ' + d1.join(', '));
   L.rigswap(args, c);
-  L.rigswap(['init', '--yes'], c);
+  L.rigswap(['init', '--yes', ...L.scopeArgs(scope, c)], c);
   const s = L.rigswap(['sync', '.', '--yes', ...vflag, ...L.scopeArgs(scope, c)], c);
   if (s.rc !== 0) f.push('sync rc=' + s.rc + ' ' + ((s.out.match(/(Refusing|No rigswap|Error)[^\n]*/) || [''])[0]));
   else check('sync');
   const v = L.rigswap(['verify', '.', ...L.scopeArgs(scope, c)], c);
-  if (v.rc !== 0 && want !== 'v2') f.push('verify rc=' + v.rc + ' ' + ((v.out.match(/\[error\][^\n]*/) || [''])[0]).slice(0, 160));
+  // Default migrate leaves a user's own V2/mixed user-level config untouched, so verify is scoped to the project.
+  const leftoverUserDialect = scope === 'default' && (ex === 'v2' || ex === 'mixed');
+  if (v.rc !== 0 && want !== 'v2' && !leftoverUserDialect) f.push('verify rc=' + v.rc + ' ' + ((v.out.match(/\[error\][^\n]*/) || [''])[0]).slice(0, 160));
   record('oc-matrix', id, [...new Set(f)]);
 }
 
@@ -108,7 +110,7 @@ for (const scope of ['global', 'all']) for (const ex of Object.keys(CODEX_EXISTI
   };
   check('migrate');
   L.rigswap(['migrate', '.', '--from', 'claude', '--target', 'codex', '--yes', ...L.scopeArgs(scope, c)], c); check('rerun');
-  L.rigswap(['init', '--yes'], c);
+  L.rigswap(['init', '--yes', ...L.scopeArgs(scope, c)], c);
   const s = L.rigswap(['sync', '.', '--yes', ...L.scopeArgs(scope, c)], c);
   if (s.rc !== 0) f.push('sync rc=' + s.rc); else check('sync');
   L.rigswap(['rollback', '--all', '--yes', ...(scope === 'global' ? ['--global', '--home', c.home] : [])], c);

@@ -1,3 +1,5 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
@@ -8,13 +10,13 @@ import { detectOpenCodeVersion, runBinary } from "../opencode-version.js";
 import { findSecretsInText, looksLikeSecretValue } from "../secrets.js";
 import { validateManifestText } from "../schema.js";
 import { loadHarness } from "../harness/load.js";
-import type { LintFinding, OpenCodeVersion, OpenCodeVersionRequest, RunManifest } from "../types.js";
+import type { LintFinding, OpenCodeVersion, OpenCodeVersionRequest, PlannedFile, ProjectIR, RunManifest } from "../types.js";
 import type { Workspace } from "./workspace.js";
 import { resolveWorkspace } from "./workspace.js";
 import { findInstructionCoexistence } from "../coexist.js";
 import { DEFAULT_TOOL_LINT_TARGETS, findToolNameHits } from "../tool-names.js";
 import { classifyRule, enforcementFindings } from "../permissions/enforce.js";
-import { planMigration } from "./plan.js";
+import { denyWasEmitted, planMigration } from "./plan.js";
 import { scanProject } from "./scan.js";
 import { scanFromManifest } from "./sync.js";
 
@@ -186,7 +188,7 @@ async function verifyPermissionEnforcement(
         target: loaded.resolved.targets.join(","),
         endpoint: loaded.resolved.backend.endpoint,
       });
-      return (plan.enforcement ?? []).map(toClassifyResult);
+      return requireCurrentTargetDenies((plan.enforcement ?? []).map(toClassifyResult), scan.ir, root, workspace);
     }
     const scanScope = workspace.global ? "global" : workspace.scanScope;
     const scanRoot = workspace.global ? workspace.homeDir : root;
@@ -208,10 +210,82 @@ async function verifyPermissionEnforcement(
       backend: "llama-swap",
       target: uniqueTargets.join(","),
     });
-    return (plan.enforcement ?? []).map(toClassifyResult);
+    return requireCurrentTargetDenies((plan.enforcement ?? []).map(toClassifyResult), scan.ir, root, workspace);
   } catch {
     return [];
   }
+}
+
+async function requireCurrentTargetDenies(
+  results: ReturnType<typeof classifyRule>[],
+  ir: ProjectIR,
+  root: string,
+  workspace: Workspace,
+): Promise<ReturnType<typeof classifyRule>[]> {
+  const files = await readCurrentTargetFiles(root, workspace);
+  return results.map((item) => {
+    if (item.effect !== "deny" || item.status !== "ENFORCED") {
+      return item;
+    }
+    if (denyWasEmitted(item, files, ir)) {
+      return item;
+    }
+    return {
+      ...item,
+      status: "UNENFORCED",
+      note: "The current target file does not contain this deny.",
+    };
+  });
+}
+
+async function readCurrentTargetFiles(root: string, workspace: Workspace): Promise<PlannedFile[]> {
+  const files: PlannedFile[] = [];
+  const scanScope = workspace.global ? "global" : workspace.scanScope;
+  const candidates: Array<{ path: string; absolutePath: string; target: PlannedFile["target"] }> = [];
+  if (scanScope !== "global") {
+    candidates.push(
+      { path: "opencode.json", absolutePath: path.join(root, "opencode.json"), target: "opencode" },
+      { path: ".codex/config.toml", absolutePath: path.join(root, ".codex", "config.toml"), target: "codex" },
+      { path: ".cursor/cli.json", absolutePath: path.join(root, ".cursor", "cli.json"), target: "cursor" },
+    );
+    for (const file of await listFilesRecursive(path.join(root, ".codex", "rules"))) {
+      candidates.push({ path: path.relative(root, file), absolutePath: file, target: "codex" });
+    }
+  }
+  if (scanScope === "all" || scanScope === "global") {
+    candidates.push(
+      {
+        path: ".config/opencode/opencode.json",
+        absolutePath: path.join(workspace.homeDir, ".config", "opencode", "opencode.json"),
+        target: "opencode",
+      },
+      {
+        path: ".codex/config.toml",
+        absolutePath: path.join(workspace.homeDir, ".codex", "config.toml"),
+        target: "codex",
+      },
+    );
+    for (const file of await listFilesRecursive(path.join(workspace.homeDir, ".codex", "rules"))) {
+      candidates.push({ path: file, absolutePath: file, target: "codex" });
+    }
+  }
+  for (const candidate of candidates) {
+    const content = await readTextIfExists(candidate.absolutePath);
+    if (content === undefined) {
+      continue;
+    }
+    files.push({
+      path: candidate.path,
+      absolutePath: candidate.absolutePath,
+      content,
+      encoding: "utf8",
+      fidelity: "partial",
+      source: "disk",
+      target: candidate.target,
+      reason: "current target file",
+    });
+  }
+  return files;
 }
 
 function toClassifyResult(item: {
@@ -384,6 +458,7 @@ async function verifyWithOpenCode(
     if (!detection.binary) {
       continue;
     }
+    const isolatedHome = await mkdtemp(path.join(os.tmpdir(), "rigswap-verify-home-"));
     try {
       const { stdout, stderr } = await runBinary(detection.binary, ["debug", "config"], {
         cwd: path.dirname(configPath),
@@ -391,6 +466,8 @@ async function verifyWithOpenCode(
         env: {
           ...process.env,
           ...(options.pathEnv ? { PATH: options.pathEnv } : {}),
+          HOME: isolatedHome,
+          USERPROFILE: isolatedHome,
           OPENCODE_CONFIG: configPath,
         },
       });
@@ -410,6 +487,8 @@ async function verifyWithOpenCode(
         path: configPath,
         message: `OpenCode rejected ${path.basename(configPath)}: ${message}`,
       });
+    } finally {
+      await rm(isolatedHome, { recursive: true, force: true });
     }
   }
   const agentDirs = [path.join(root, ".opencode", "agents")];

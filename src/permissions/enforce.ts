@@ -1,5 +1,5 @@
 import { codexPrefixMatches, parseCodexPrefixRules } from "../codex-rules.js";
-import type { PermissionSet, TargetId } from "../types.js";
+import type { OpenCodeVersion, PermissionSet, TargetId } from "../types.js";
 import {
   claudePathMatches as matchClaudePath,
   codexFilesystemPaths,
@@ -92,11 +92,11 @@ export function openCodeDecision(
 export function classifyRule(
   rule: PermissionRule,
   target: "opencode" | "codex" | "cursor",
-  options: { scope?: PathScope } = {},
+  options: { scope?: PathScope; opencodeVersion?: OpenCodeVersion; webfetchAllows?: boolean } = {},
 ): EnforcementResult {
   const scope = options.scope ?? "project";
   if (target === "opencode") {
-    return classifyOpenCode(rule, scope);
+    return classifyOpenCode(rule, scope, options.opencodeVersion, Boolean(options.webfetchAllows));
   }
   if (target === "codex") {
     return classifyCodex(rule, scope);
@@ -197,7 +197,32 @@ export function enforcementFindings(results: EnforcementResult[]): Array<{
     }));
 }
 
-function classifyOpenCode(rule: PermissionRule, scope: PathScope): EnforcementResult {
+function classifyOpenCode(
+  rule: PermissionRule,
+  scope: PathScope,
+  version: OpenCodeVersion | undefined,
+  webfetchAllows: boolean,
+): EnforcementResult {
+  if (version === "v1" && (rule.tool === "WebFetch" || rule.tool === "webfetch") && rule.pattern && rule.pattern !== "*") {
+    if (rule.effect === "deny" && !webfetchAllows) {
+      return {
+        rule: rule.raw,
+        effect: rule.effect,
+        target: "opencode",
+        status: "PARTIAL",
+        unblocked: [],
+        note: "OpenCode V1 webfetch accepts only a single action, so this domain deny is broadened to webfetch deny.",
+      };
+    }
+    return {
+      rule: rule.raw,
+      effect: rule.effect,
+      target: "opencode",
+      status: "UNENFORCED",
+      unblocked: sampleCommands(rule, scope),
+      note: "OpenCode V1 webfetch cannot express a domain-specific rule without emitting an invalid object.",
+    };
+  }
   if ((rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") && rule.pattern) {
     const resources = openCodePathResources(rule.pattern, rule.effect, scope);
     if (resources.length === 0) {

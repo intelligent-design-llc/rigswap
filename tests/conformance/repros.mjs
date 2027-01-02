@@ -196,8 +196,14 @@ export const reproImpl = {
     base(c);
     L.rigswap(['migrate', '.', '--from', 'claude', '--global', '--home', c.home, '--target', 'opencode', '--yes'], c);
     L.rigswap(['init', '--yes'], c);
+    const before = fs.readdirSync(c.project).sort().join(',');
     const s = L.rigswap(['sync', '.', '--yes', '--global', '--home', c.home], c);
-    return fail(s.rc !== 0 && 'sync --global rc=' + s.rc + ' ' + (s.out.match(/No rigswap[^\n]*/) || [''])[0]);
+    const after = fs.readdirSync(c.project).sort().join(',');
+    return fail(
+      before !== after && 'sync --global changed the project directory: [' + before + '] -> [' + after + ']',
+      s.rc === 0 && 'sync --global succeeded without a user-level rigswap.yaml',
+      s.rc !== 0 && !/init --global|user-level/i.test(s.out) && 'sync --global did not explain the user-level rig',
+    );
   },
   'R6-1'() {
     const f = [];

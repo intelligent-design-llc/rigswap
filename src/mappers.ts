@@ -418,6 +418,13 @@ export function permissionsToV1(
   }
   const permission: Record<string, "allow" | "ask" | "deny" | Record<string, "allow" | "ask" | "deny">> = {};
   for (const [action, entries] of grouped) {
+    if (action === "webfetch") {
+      const collapsed = collapseV1Webfetch(entries);
+      if (collapsed) {
+        permission.webfetch = collapsed;
+      }
+      continue;
+    }
     if (entries.length === 1 && entries[0]?.resource === "*") {
       permission[action] = entries[0].effect;
       continue;
@@ -429,6 +436,27 @@ export function permissionsToV1(
     permission[action] = nested;
   }
   return permission;
+}
+
+/** OpenCode V1 webfetch accepts only a single action string, never a pattern object. */
+export function collapseV1Webfetch(
+  entries: Array<{ resource: string; effect: "allow" | "ask" | "deny" }>,
+): "allow" | "ask" | "deny" | undefined {
+  if (entries.length === 0) {
+    return undefined;
+  }
+  if (entries.every((entry) => entry.resource === "*") && entries.length === 1) {
+    return entries[0]?.effect;
+  }
+  const hasAllow = entries.some((entry) => entry.effect === "allow");
+  const hasDeny = entries.some((entry) => entry.effect === "deny");
+  if (hasDeny && !hasAllow) {
+    return "deny";
+  }
+  if (!hasDeny && entries.every((entry) => entry.effect === entries[0]?.effect) && entries[0]?.resource === "*") {
+    return entries[0]?.effect;
+  }
+  return undefined;
 }
 
 function remapPermissionAction(action: string, version: OpenCodeVersion): string {

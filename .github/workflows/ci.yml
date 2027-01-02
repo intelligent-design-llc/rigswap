@@ -22,3 +22,34 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+
+  conformance:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install real OpenCode and Codex CLIs
+        run: npm install -g opencode-ai@1.19.6 @openai/codex@0.180.0
+      - name: Pack and install rigswap
+        run: |
+          npm pack
+          npm install -g ./rigswap-*.tgz
+      - name: Run conformance suite
+        run: |
+          mkdir -p "$RUNNER_TEMP/rigswap-conformance-tmp"
+          export TMPDIR="$RUNNER_TEMP/rigswap-conformance-tmp"
+          export RIGSWAP="$(command -v rigswap)"
+          export OPENCODE_BIN="$(command -v opencode)"
+          export CODEX_BIN="$(command -v codex)"
+          export RIGSWAP_CONFORMANCE=1
+          node tests/conformance/run.mjs --json "$RUNNER_TEMP/conformance-results.json"
+          node -e 'const r=require(process.argv[1]); const c=s=>r.filter(x=>x.status===s).length; console.log("conformance "+r.length+": "+c("PASS")+" pass, "+c("FAIL")+" fail, "+c("SKIP")+" skip"); if (c("FAIL")) process.exit(1);' "$RUNNER_TEMP/conformance-results.json"

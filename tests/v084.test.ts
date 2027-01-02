@@ -388,7 +388,7 @@ describe("v0.8.5 QA repros", () => {
     expect(`${opencode}\n${agents}\n${planned.stdout}`).toMatch(/rm|deny|disabled|docs/i);
   });
 
-  it("reports version 0.8.5", async () => {
+  it("reports version 0.9.0", async () => {
     expect(VERSION).toBe(await packageVersion());
   });
 });

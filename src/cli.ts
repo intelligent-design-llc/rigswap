@@ -67,7 +67,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .showHelpAfterError()
     .addHelpText(
       "after",
-      "\nExit codes:\n  0  success\n  1  runtime error, verify failure, or scan found [error]-level lint findings\n  2  invalid CLI usage\n  3  scan --strict found warnings\n",
+      "\nExit codes:\n  0  success\n  1  runtime error, verify failure, or scan found [error]-level lint findings\n  2  invalid CLI usage\n  3  --strict found warnings, or a deny rule is PARTIAL or UNENFORCED\n",
     );
 
   program
@@ -671,6 +671,7 @@ export async function runCli(argv = process.argv): Promise<number> {
   } catch (error) {
     if (error instanceof UsageError) {
       process.stderr.write(`${error.message}\n`);
+      process.exitCode = 2;
       return 2;
     }
     const message = error instanceof Error ? error.message : String(error);
@@ -686,9 +687,11 @@ export async function runCli(argv = process.argv): Promise<number> {
       (error instanceof Error && "code" in error && String((error as { code?: string }).code).startsWith("commander."))
     ) {
       process.stderr.write(`${message}\n`);
+      process.exitCode = 2;
       return 2;
     }
     process.stderr.write(`${message}\n`);
+    process.exitCode = 1;
     return 1;
   }
 }
