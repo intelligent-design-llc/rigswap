@@ -17,6 +17,7 @@ import { readTextIfExists } from "../fsutil.js";
 import { lintProject, scoreCompatibility } from "../lint.js";
 import { mergeUnmanagedAgentsMd } from "../managed.js";
 import { collectSourcePaths } from "../parsers/merge.js";
+import { targetCollidesWithProtected } from "../samefile.js";
 import { isRewritableToolFile, rewriteToolNames } from "../tool-names.js";
 import type {
   BackendId,
@@ -133,7 +134,7 @@ export async function planMigration(
     items.push(...emitted.items);
   }
 
-  const guarded = guardSourceOverwrites(scan, dedupeFiles(files), items);
+  const guarded = await guardSourceOverwrites(scan, dedupeFiles(files), items);
   const mergedFiles = await mergeExistingManagedMarkdown(guarded.files);
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
@@ -150,22 +151,21 @@ export async function planMigration(
     opencodeVersion: detection.version,
     sources: scan.sources,
     ...(guarded.skipped.length > 0 ? { skippedSourceFiles: guarded.skipped } : {}),
+    protectedPaths: scan.ir.protectedPaths ?? collectSourcePaths(scan.ir),
     ...(detection.note ? { opencodeVersionNote: detection.note } : {}),
   };
 }
 
-function guardSourceOverwrites(
+async function guardSourceOverwrites(
   scan: ScanResult,
   files: PlannedFile[],
   items: PlanItem[],
-): { files: PlannedFile[]; items: PlanItem[]; skipped: string[] } {
-  const protectedAbs = new Set(
-    (scan.ir.protectedPaths ?? collectSourcePaths(scan.ir)).map((filePath) => path.resolve(filePath)),
-  );
+): Promise<{ files: PlannedFile[]; items: PlanItem[]; skipped: string[] }> {
+  const protectedPaths = scan.ir.protectedPaths ?? collectSourcePaths(scan.ir);
   const skipped: string[] = [];
   const kept: PlannedFile[] = [];
   for (const file of files) {
-    if (protectedAbs.has(path.resolve(file.absolutePath))) {
+    if (await targetCollidesWithProtected(file.absolutePath, protectedPaths)) {
       skipped.push(file.path);
       continue;
     }
@@ -177,7 +177,7 @@ function guardSourceOverwrites(
       source: skippedPath,
       destination: skippedPath,
       fidelity: "exact",
-      notes: `Skipped writing ${skippedPath} because it is an original source file for ${scan.sources.join(", ")}. The source rig is left untouched.`,
+      notes: `Skipped writing ${skippedPath} because it is an original source file for ${scan.sources.join(", ")}, or it resolves to the same file as a source through a symlink, hard link, or case-insensitive path. The source rig is left untouched.`,
     });
   }
   return { files: kept, items: nextItems, skipped };

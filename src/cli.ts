@@ -195,6 +195,9 @@ export async function runCli(argv = process.argv): Promise<number> {
         for (const file of result.written) {
           process.stdout.write(`  ${file}\n`);
         }
+        const diffs = await diffPlan(plan);
+        process.stdout.write("\n");
+        process.stdout.write(formatDiffs(diffs));
       } else if (result.written.length === 0) {
         process.stdout.write("Already up to date. No files written.\n");
       } else {

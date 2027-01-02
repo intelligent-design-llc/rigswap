@@ -16,7 +16,7 @@ inputs:
   version:
     description: rigswap npm package version to run
     required: false
-    default: "0.8.0"
+    default: "0.8.1"
   args:
     description: Extra arguments appended to rigswap drift
     required: false

@@ -1,7 +1,7 @@
 import path from "node:path";
 import { isSimpleDirGlob } from "../mappers.js";
 import { demoteMarkdownHeadings } from "../markdown.js";
-import type { InstructionDoc, PlanItem, PlannedFile, ProjectIR, RuleDoc } from "../types.js";
+import type { CommandDoc, InstructionDoc, PlanItem, PlannedFile, ProjectIR, RuleDoc } from "../types.js";
 import { MANAGED_END, MANAGED_START } from "../version.js";
 
 export interface AgentsMdEmission {
@@ -40,6 +40,7 @@ export function emitAgentsMd(ir: ProjectIR): AgentsMdEmission {
       title: "Project instructions",
       instructions: rootInstructions,
       rules: rootRules,
+      commands: ir.commands.filter((command) => command.source.scope === "repo"),
     });
     files.push(planned(ir.root, "AGENTS.md", content, "exact", "CLAUDE.md", "Canonical portable instructions"));
     items.push({
@@ -129,6 +130,7 @@ function renderAgentsMd(input: {
   title: string;
   instructions: InstructionDoc[];
   rules: RuleDoc[];
+  commands?: CommandDoc[];
 }): string {
   const firstInstruction = input.instructions[0]?.content.trimStart() ?? "";
   const skipGeneratedTitle = /^#\s+/.test(firstInstruction);
@@ -144,6 +146,16 @@ function renderAgentsMd(input: {
     for (const rule of input.rules) {
       const scope = rule.paths.length > 0 ? ` (${rule.paths.join(", ")})` : "";
       parts.push(`### ${rule.name}${scope}`, demoteMarkdownHeadings(rule.body.trim()), "");
+    }
+  }
+  if (input.commands && input.commands.length > 0) {
+    parts.push("## Commands");
+    for (const command of input.commands) {
+      parts.push(`### ${command.name}`);
+      if (command.description) {
+        parts.push(command.description, "");
+      }
+      parts.push(demoteMarkdownHeadings(command.body.trim()), "");
     }
   }
   parts.push(MANAGED_END, "");

@@ -140,7 +140,7 @@ describe("v0.8.0 opt-in tool-name rewrite", () => {
       "ollama",
     ]);
     expect(planned.stdout).toContain("AskUserQuestion");
-    expect(planned.stdout).toMatch(/ask the user|question/);
+    expect(planned.stdout).toMatch(/asking the user|ask the user|question/);
 
     const applied = await capture([
       "migrate",
@@ -155,7 +155,7 @@ describe("v0.8.0 opt-in tool-name rewrite", () => {
     expect(applied.code).toBe(0);
     const agents = await readFile(path.join(root, "AGENTS.md"), "utf8");
     expect(agents).not.toContain("AskUserQuestion");
-    expect(agents).toMatch(/ask the user/i);
+    expect(agents).toMatch(/asking the user|ask the user/i);
     expect(await readFile(path.join(root, "CLAUDE.md"), "utf8")).toContain("AskUserQuestion");
     expect(await readFile(path.join(root, ".claude", "skills", "review", "SKILL.md"), "utf8")).toContain("AskUserQuestion");
 
@@ -255,7 +255,7 @@ describe("v0.8.0 instruction-file coexistence", () => {
 
 describe("v0.8.0 CLI and version", () => {
   it("reports the new version and scan --json includes tool and coexistence fields", async () => {
-    expect(VERSION).toBe("0.8.0");
+    expect(VERSION).toBe("0.8.1");
     const root = await writeClaudeSkillRepo("Use AskUserQuestion.\n");
     await writeFile(path.join(root, "AGENTS.md"), "# Portable\n");
     const result = await capture(["scan", root, "--json", "--target", "codex"]);

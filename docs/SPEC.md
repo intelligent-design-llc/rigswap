@@ -1,7 +1,7 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.8.0  
+**Status:** v0.8.1  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
@@ -124,6 +124,8 @@ v0.7 adds remote `extends:` packs (`github:`, `npm:`, `https://`), `rigswap watc
 v0.7.1 hardens path containment for generated files and `extends:` reads, caps remote pack downloads, supports sha256 pins, and warns when remote packs introduce executable commands or permissive rules.
 
 v0.8.0 adds harness-specific tool-name lint, opt-in `--rewrite-tools`, and `CLAUDE.md` / `AGENTS.md` coexistence warnings.
+
+v0.8.1 skips writes when a target resolves to a source through a symlink, hard link, or case-insensitive path; naturalizes tool-name rewrites; prints migrate dry-run diffs; groups verify findings; and documents commands in `AGENTS.md`.
 
 ---
 

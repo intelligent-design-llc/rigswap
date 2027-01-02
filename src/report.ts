@@ -77,7 +77,12 @@ export function formatFindings(findings: LintFinding[]): string {
 function formatFinding(finding: LintFinding): string {
   const hint = finding.hint ? ` — ${finding.hint}` : "";
   const location = finding.line ? `${finding.path}:${finding.line}` : finding.path;
-  return `  [${finding.severity}] ${location}: ${redactSecrets(finding.message)}${hint}`;
+  const message = redactSecrets(finding.message);
+  if (!message.includes("\n")) {
+    return `  [${finding.severity}] ${location}: ${message}${hint}`;
+  }
+  const [first, ...rest] = message.split("\n");
+  return [`  [${finding.severity}] ${location}: ${first}${hint}`, ...rest.map((line) => `           ${line}`)].join("\n");
 }
 
 export function jsonDump(value: unknown): string {

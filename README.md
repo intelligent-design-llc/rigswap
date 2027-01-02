@@ -8,7 +8,7 @@ Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/M
 
 ## Quickstart
 
-![rigswap v0.8.0 demo](docs/rigswap-demo.gif)
+![rigswap v0.8.1 demo](docs/rigswap-demo.gif)
 
 ```bash
 npx rigswap demo
@@ -112,7 +112,7 @@ npx rigswap sync --global --yes
 Use the composite GitHub Action:
 
 ```yaml
-- uses: intelligent-design-llc/rigswap@v0.8.0
+- uses: intelligent-design-llc/rigswap@v0.8.1
   with:
     working-directory: .
     verify: "true"

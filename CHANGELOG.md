@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1
+
+- Treat symlink, hard-link, and case-insensitive path collisions as source-is-target: skip the write with a warning instead of writing through to `CLAUDE.md` or another source file. Rollback stays a no-op for skipped files.
+- Make `--rewrite-tools` replacements read naturally in context (`Use AskUserQuestion.` → `Ask the user.`), and leave a warning when no natural phrasing is safe.
+- Print the actual unified diff for `migrate --dry-run`, including `--rewrite-tools`.
+- Group `verify` tool-name findings by file, line, and tool, and make coexistence warnings a short per-harness load list.
+- Document Claude commands in generated `AGENTS.md` so Codex and AGENTS.md-only targets match the plan note.
+
 ## 0.8.0
 
 - Lint harness-specific tool names in instructions, skills, commands, rules, and subagents. Findings include file, line, tool name, and target harness, and appear in `scan`, `plan`, and `verify`.

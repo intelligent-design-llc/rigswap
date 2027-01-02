@@ -163,15 +163,24 @@ async function verifyGeneratedToolNames(
     if (!text) {
       continue;
     }
+    const grouped = new Map<string, { line: number; tool: string; targets: string[] }>();
     for (const hit of findToolNameHits(text, DEFAULT_TOOL_LINT_TARGETS)) {
+      const key = `${hit.line}:${hit.tool}`;
+      const current = grouped.get(key) ?? { line: hit.line, tool: hit.tool, targets: [] };
+      if (!current.targets.includes(hit.target)) {
+        current.targets.push(hit.target);
+      }
+      grouped.set(key, current);
+    }
+    for (const group of grouped.values()) {
       findings.push({
         id: "harness-tool-name",
         severity: "warning",
         path: relative,
-        line: hit.line,
-        tool: hit.tool,
-        target: hit.target,
-        message: `Line ${hit.line}: \`${hit.tool}\` is not a native tool on ${hit.target}.`,
+        line: group.line,
+        tool: group.tool,
+        target: group.targets.join(","),
+        message: `Line ${group.line}: \`${group.tool}\` is not a native tool on ${group.targets.join(", ")}.`,
         hint: "Preview replacements with `rigswap plan --rewrite-tools` before rewriting generated files.",
       });
     }

@@ -167,8 +167,37 @@ function formatCoexistenceMessage(
   present: Array<{ family: string; label: string }>,
 ): string {
   const files = present.map((item) => item.label).join(", ");
-  const loadLines = HARNESS_LOAD_RULES.map(
-    (rule) => `${rule.harness} loads ${rule.loads}; ${rule.ignoresOrDuplicates}`,
-  );
-  return `Instruction files coexist in ${relativeDir}: ${files}. ${loadLines.join(" ")}`;
+  const loadLines = HARNESS_LOAD_RULES.map((rule) => `  ${rule.harness}: ${shortLoad(rule)}`);
+  return [`Instruction files coexist in ${relativeDir}: ${files}.`, "Each harness loads:", ...loadLines].join("\n");
+}
+
+function shortLoad(rule: HarnessLoadRule): string {
+  switch (rule.harness) {
+    case "Claude Code":
+      return "CLAUDE.md; AGENTS.md only if no project CLAUDE.md";
+    case "Codex":
+      return "AGENTS.md / AGENTS.override.md; ignores CLAUDE.md";
+    case "OpenCode":
+      return "AGENTS.md; CLAUDE.md only as a fallback";
+    case "Amp":
+      return "AGENTS.md; CLAUDE.md fallback";
+    case "Cursor":
+      return ".cursor/rules and AGENTS.md";
+    case "GitHub Copilot":
+      return "copilot-instructions, AGENTS.md, and possibly CLAUDE.md";
+    case "Zed":
+      return "first match of .rules, .cursorrules, AGENTS.md, CLAUDE.md, …";
+    case "Aider":
+      return "only files named in --read / .aider.conf.yml";
+    case "Goose":
+      return "AGENTS.md and .goosehints";
+    case "Windsurf":
+      return "AGENTS.md and .windsurf/rules";
+    case "Cline":
+      return ".clinerules and AGENTS.md when enabled";
+    case "Continue":
+      return ".continue/rules";
+    default:
+      return rule.loads;
+  }
 }
