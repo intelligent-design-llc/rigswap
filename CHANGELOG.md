@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.3
+
+- Map Claude deny/ask/allow rules and subagents onto Codex sandbox, permission profiles, execpolicy rules, custom agents, and AGENTS.md guidance, and report the mapping as partial.
+- Merge existing `opencode.json` keys such as theme and user MCP servers during migrate and sync.
+- Keep command names in `AGENTS.md`, including Cursor commands and hyphenated headings such as `fix-issue` / `Fix issue`.
+- Refuse rollback when generated files were edited after migration unless `--force` is passed, and keep the backup.
+- Make `--scope all` write `~/.codex/AGENTS.md` and route global MCP/model config to user-level OpenCode and Codex files.
+- Resolve symlink targets with realpath and refuse writes or `extends:` reads that leave the allowed root.
+- Report malformed `.mcp.json` and other JSON sources as lint errors.
+- Strip UTF-8 BOMs and normalize generated files to LF line endings.
+- Warn about leftover tool-name rewrites only when generated files still contain the original tool name.
+- Keep mid-sentence rewrite casing and drop redundant `with the Read tool` phrasing.
+- Warn when OpenCode or Codex is targeted without LiteLLM config.
+- Hide the OpenCode-not-found note for non-OpenCode targets, mention plugin stubs only when plugins are generated, include `.gitignore` in dry-run previews, mark Claude `!`cmd`` commands partial, and skip rewriting `.rigswap/state.json` on a no-op sync.
+
 ## 0.8.2
 
 - Make `migrate` print the same skipped-source warning as `plan`, including `--json`, when a target is a symlink, hard link, or otherwise the same file as a source.

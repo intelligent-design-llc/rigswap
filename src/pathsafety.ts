@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 /** Filename / directory segment: no separators, `..`, or NUL. */
@@ -84,6 +85,32 @@ export function assertPathInsideRoot(root: string, target: string, label: string
     );
   }
   return resolved;
+}
+
+export async function assertRealPathInsideRoot(root: string, target: string, label: string): Promise<string> {
+  const resolved = assertPathInsideRoot(root, target, label);
+  const resolvedRoot = await realpath(root).catch(() => path.resolve(root));
+  let current = resolved;
+  while (true) {
+    try {
+      const real = await realpath(current);
+      if (!isPathInsideRoot(resolvedRoot, real)) {
+        throw new Error(
+          `Refusing ${label} outside the allowed root: ${real} resolves outside ${resolvedRoot} through a symlink.`,
+        );
+      }
+      return resolved;
+    } catch (error) {
+      if (error instanceof Error && /outside the allowed root/.test(error.message)) {
+        throw error;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return resolved;
+      }
+      current = parent;
+    }
+  }
 }
 
 export function isSafeNpmPackageName(name: string): boolean {

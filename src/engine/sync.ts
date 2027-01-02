@@ -78,7 +78,16 @@ export async function syncHarness(
     skipGitignore: workspace.global,
   });
   if (!options.dryRun) {
-    await writeSyncState(workspace.root, loaded.text, plan.files.map((file) => ({ path: file.path, content: file.content })));
+    const nextFiles = plan.files.map((file) => ({ path: file.path, content: file.content }));
+    const current = await readSyncState(workspace.root);
+    const unchanged =
+      current &&
+      current.manifestHash === sha256(loaded.text) &&
+      nextFiles.every((file) => current.files[file.path] === sha256(file.content)) &&
+      Object.keys(current.files).length === nextFiles.length;
+    if (!unchanged) {
+      await writeSyncState(workspace.root, loaded.text, nextFiles);
+    }
   }
   return {
     ...migrated,

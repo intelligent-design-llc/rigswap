@@ -26,7 +26,11 @@ export async function readTextIfExists(filePath: string): Promise<string | undef
   if (!(await pathExists(filePath))) {
     return undefined;
   }
-  return readFile(filePath, "utf8");
+  return normalizeText(await readFile(filePath, "utf8"));
+}
+
+export function normalizeText(text: string): string {
+  return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
 export async function readJsonIfExists(filePath: string): Promise<unknown | undefined> {
@@ -43,7 +47,7 @@ export async function ensureDir(dirPath: string): Promise<void> {
 
 export async function writeText(filePath: string, content: string, mode?: number): Promise<void> {
   await ensureDir(path.dirname(filePath));
-  await writeFile(filePath, content, "utf8");
+  await writeFile(filePath, normalizeText(content), "utf8");
   if (mode !== undefined) {
     await chmod(filePath, mode);
   }

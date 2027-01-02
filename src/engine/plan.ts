@@ -8,6 +8,7 @@ import { emitCursor } from "../emitters/cursor.js";
 import { emitAmp } from "../emitters/amp.js";
 import { emitGoose } from "../emitters/goose.js";
 import { emitLiteLLM } from "../emitters/litellm.js";
+import { mergeJsonSettingsFile } from "../emitters/json-settings.js";
 import { emitOpenCode } from "../emitters/opencode.js";
 import { emitWindsurf } from "../emitters/windsurf.js";
 import { emitZed } from "../emitters/zed.js";
@@ -28,6 +29,7 @@ import type {
   PresetId,
   ProjectIR,
   ScanResult,
+  LintFinding,
   TargetId,
 } from "../types.js";
 import { resolveTargets } from "./options.js";
@@ -58,6 +60,9 @@ export async function planMigration(
     requested: options.opencodeVersion ?? "auto",
     ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
   });
+  if (!targets.includes("opencode")) {
+    delete detection.note;
+  }
   const files = [];
   const items = [];
 
@@ -135,9 +140,20 @@ export async function planMigration(
   }
 
   const guarded = await guardSourceOverwrites(scan, dedupeFiles(files), items);
-  const mergedFiles = await mergeExistingManagedMarkdown(guarded.files);
+  const mergedMarkdown = await mergeExistingManagedMarkdown(guarded.files);
+  const mergedFiles = await mergeExistingJsonConfigs(mergedMarkdown);
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
+  findings.push(...targetFidelityFindings(scan, targets, plannedFiles));
+  if ((targets.includes("opencode") || targets.includes("codex")) && !targets.includes("litellm")) {
+    findings.push({
+      id: "litellm-config-needed",
+      severity: "warning",
+      path: scan.root,
+      message: "OpenCode and Codex configs point at LiteLLM on http://127.0.0.1:4000, but litellm is not a selected target.",
+      hint: "Re-run with --target including litellm, or start LiteLLM with a generated litellm-config.yaml.",
+    });
+  }
 
   return {
     root: scan.root,
@@ -181,6 +197,53 @@ async function guardSourceOverwrites(
     });
   }
   return { files: kept, items: nextItems, skipped };
+}
+
+async function mergeExistingJsonConfigs(files: PlannedFile[]): Promise<PlannedFile[]> {
+  const merged: PlannedFile[] = [];
+  for (const file of files) {
+    if (!file.path.endsWith(".json") && !file.path.endsWith("opencode.json")) {
+      merged.push(file);
+      continue;
+    }
+    if (!file.path.endsWith("opencode.json") && path.basename(file.path) !== "opencode.json") {
+      merged.push(file);
+      continue;
+    }
+    try {
+      const generated = JSON.parse(file.content) as Record<string, unknown>;
+      merged.push({ ...file, content: await mergeJsonSettingsFile(file.absolutePath, generated) });
+    } catch {
+      merged.push(file);
+    }
+  }
+  return merged;
+}
+
+function targetFidelityFindings(scan: ScanResult, targets: TargetId[], files: PlannedFile[]): LintFinding[] {
+  const findings: LintFinding[] = [];
+  if (targets.includes("codex") && (scan.ir.permissions.deny.length > 0 || scan.ir.agents.length > 0)) {
+    findings.push({
+      id: "codex-permissions-partial",
+      severity: "warning",
+      path: scan.root,
+      message: "Codex cannot enforce every Claude permission or subagent tool list exactly.",
+      hint: "Review AGENTS.md, .codex/config.toml, .codex/rules, and .codex/agents after migration. Deny rules are preserved as guidance and Codex policy where possible.",
+    });
+  }
+  for (const command of scan.ir.commands) {
+    if (/!`[^`]+`/.test(command.body)) {
+      findings.push({
+        id: "claude-bang-command",
+        severity: "warning",
+        path: command.source.path,
+        message: "Claude inline dynamic shell syntax (!`cmd`) is not portable.",
+        hint: "Rewrite the command to a normal instruction or an OpenCode/Codex-supported hook.",
+      });
+    }
+  }
+  void files;
+  return findings;
 }
 
 export async function mergeExistingManagedMarkdown(files: PlannedFile[]): Promise<PlannedFile[]> {

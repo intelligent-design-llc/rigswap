@@ -51,6 +51,7 @@ interface SharedFlags {
   debounce?: string;
   worktree?: string;
   rewriteTools?: boolean;
+  force?: boolean;
 }
 
 export async function runCli(argv = process.argv): Promise<number> {
@@ -221,7 +222,12 @@ export async function runCli(argv = process.argv): Promise<number> {
           `Backup: .rigswap/backups/${result.backupId}/ | Manifest: .rigswap/manifest.json\n`,
         );
         process.stdout.write(`Wrote ${result.written.length} file(s).\n`);
-        process.stdout.write("Next: review generated plugin stubs, then run `rigswap verify`.\n");
+        if (plan.files.some((file) => file.path.includes(".opencode/plugins/"))) {
+          process.stdout.write("Next: review generated plugin stubs, then run `rigswap verify`.\n");
+        } else {
+          process.stdout.write("Next: run `rigswap verify`.\n");
+        }
+        writeLiteLLMHint(plan);
       }
       writeRewriteWarnings(plan, Boolean(flags.rewriteTools), Boolean(flags.json));
     });
@@ -263,6 +269,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--global", "operate on the user-level machine rig")
     .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("-y, --yes", "apply without prompting")
+    .option("--force", "roll back even if generated files were edited after migration")
     .option("--all", "roll back every recorded snapshot")
     .option("--remove-manifest", "with --all, also remove rigswap.yaml and empty .rigswap state")
     .option("--json", "print JSON")
@@ -281,6 +288,7 @@ export async function runCli(argv = process.argv): Promise<number> {
           removeManifest: Boolean(flags.removeManifest),
           manifestPath: workspace.manifestPath,
           homeDir: workspace.homeDir,
+          force: Boolean(flags.force),
         });
         if (flags.json) {
           process.stdout.write(jsonDump(result));
@@ -303,6 +311,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         looksLikePath ? backupId : root,
         looksLikePath ? undefined : backupId,
         workspace.homeDir,
+        Boolean(flags.force),
       );
       if (flags.json) {
         process.stdout.write(jsonDump(result));
@@ -736,13 +745,40 @@ function writeRewriteWarnings(
   if (!rewriteTools || json) {
     return;
   }
-  const leftover = plan.findings.filter((finding) => finding.id === "harness-tool-name");
+  const leftover = leftoverGeneratedToolHits(plan);
   if (leftover.length === 0) {
     return;
   }
   process.stdout.write("Tool-name rewrites left unchanged where no natural phrasing was safe:\n");
   for (const finding of leftover) {
     process.stdout.write(`  ${finding.path}${finding.line ? `:${finding.line}` : ""}: ${finding.message}\n`);
+  }
+}
+
+function leftoverGeneratedToolHits(plan: Awaited<ReturnType<typeof planMigration>>): Array<{ path: string; line?: number; message: string }> {
+  const leftover: Array<{ path: string; line?: number; message: string }> = [];
+  for (const file of plan.files) {
+    if (!/\.(md|mdc|txt)$/i.test(file.path)) {
+      continue;
+    }
+    for (const finding of plan.findings.filter((item) => item.id === "harness-tool-name")) {
+      if (finding.tool && file.content.includes(finding.tool)) {
+        leftover.push({
+          path: file.path,
+          ...(finding.line ? { line: finding.line } : {}),
+          message: finding.message,
+        });
+      }
+    }
+  }
+  return leftover;
+}
+
+function writeLiteLLMHint(plan: Awaited<ReturnType<typeof planMigration>>): void {
+  if ((plan.targets.includes("opencode") || plan.targets.includes("codex")) && !plan.targets.includes("litellm")) {
+    process.stdout.write(
+      "LiteLLM config is needed for local model routing. Re-run with --target including litellm, or add litellm-config.yaml.\n",
+    );
   }
 }
 

@@ -561,47 +561,52 @@ function naturalEdit(
   const verbMatch = lineBefore.match(/\b(use|call|invoke|run)\s+(?:the\s+)?$/i);
   if (verbMatch && verbMatch.index !== undefined) {
     const end = hit.index + hit.length + (toolWord ? toolWord[0].length : 0);
+    const sentenceStart = lineBefore.slice(0, verbMatch.index).trim() === "" || /[.!?]\s+$/.test(lineBefore.slice(0, verbMatch.index));
+    const verb = sentenceStart ? capitalize(verbMatch[1] ?? "Use") : (verbMatch[1] ?? "use").toLowerCase();
     if (toolPhrase) {
       return {
         start: lineStart + verbMatch.index,
         end,
-        replacement: `${capitalize(verbMatch[1] ?? "Use")} ${toolPhrase}`,
+        replacement: `${verb} ${toolPhrase}`,
       };
     }
     if (toolWord && /subagent/i.test(forms.neutral)) {
       return {
         start: lineStart + verbMatch.index,
         end,
-        replacement: `${capitalize(verbMatch[1] ?? "Use")} a subagent`,
+        replacement: `${verb} a subagent`,
       };
     }
     return {
       start: lineStart + verbMatch.index,
       end: hit.index + hit.length,
-      replacement: forms.imperative,
+      replacement: sentenceStart ? forms.imperative : forms.neutral,
     };
   }
 
-  const prepMatch = lineBefore.match(/\b(with|via|using)\s+$/i);
-  if (prepMatch && prepMatch.index !== undefined) {
-    if (/\bask(?:s|ed|ing)?\b/i.test(lineBefore) && /ask/i.test(forms.neutral)) {
-      const start = lineStart + prepMatch.index;
+  const toolPhraseMatch = lineBefore.match(/\b(with|via|using)\s+(?:the\s+)?$/i);
+  if (toolPhraseMatch && toolPhraseMatch.index !== undefined) {
+    const afterTool = after.match(/^\s+tools?\b/i);
+    const end = hit.index + hit.length + (afterTool ? afterTool[0].length : 0);
+    const verbAlreadyPresent = new RegExp(`\\b${forms.neutral.split(" ")[0]}\\b`, "i").test(lineBefore);
+    if (verbAlreadyPresent || (/\bask(?:s|ed|ing)?\b/i.test(lineBefore) && /ask/i.test(forms.neutral))) {
+      const start = lineStart + toolPhraseMatch.index;
       return {
         start: start > 0 && text[start - 1] === " " ? start - 1 : start,
-        end: hit.index + hit.length,
+        end,
         replacement: "",
       };
     }
     if (toolPhrase) {
       return {
         start: hit.index,
-        end: hit.index + hit.length,
+        end,
         replacement: toolPhrase,
       };
     }
     return {
-      start: lineStart + prepMatch.index,
-      end: hit.index + hit.length,
+      start: lineStart + toolPhraseMatch.index,
+      end,
       replacement: `by ${forms.gerund}`,
     };
   }

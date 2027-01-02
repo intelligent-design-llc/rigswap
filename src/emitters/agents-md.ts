@@ -1,7 +1,7 @@
 import path from "node:path";
 import { isSimpleDirGlob } from "../mappers.js";
 import { demoteMarkdownHeadings } from "../markdown.js";
-import type { CommandDoc, InstructionDoc, PlanItem, PlannedFile, ProjectIR, RuleDoc } from "../types.js";
+import type { AgentDoc, CommandDoc, InstructionDoc, PlanItem, PlannedFile, ProjectIR, RuleDoc } from "../types.js";
 import { MANAGED_END, MANAGED_START } from "../version.js";
 
 export interface AgentsMdEmission {
@@ -26,6 +26,7 @@ export function emitAgentsMd(ir: ProjectIR): AgentsMdEmission {
     }
   }
 
+  const repoCommands = ir.commands.filter((command) => command.source.scope === "repo");
   const rootInstructions = ir.instructions.filter(
     (doc) => doc.source.scope === "repo" && !doc.relativePath.includes("/") && !doc.local,
   );
@@ -35,12 +36,14 @@ export function emitAgentsMd(ir: ProjectIR): AgentsMdEmission {
   const localInstructions = ir.instructions.filter((doc) => doc.local);
   const globalInstructions = ir.instructions.filter((doc) => doc.source.scope === "global" && !doc.local);
 
-  if (rootInstructions.length > 0 || rootRules.length > 0) {
+  if (rootInstructions.length > 0 || rootRules.length > 0 || repoCommands.length > 0 || hasGuidance(ir)) {
     const content = renderAgentsMd({
       title: "Project instructions",
       instructions: rootInstructions,
       rules: rootRules,
-      commands: ir.commands.filter((command) => command.source.scope === "repo"),
+      commands: repoCommands,
+      permissions: ir.permissions,
+      agents: ir.agents.filter((agent) => agent.source.scope === "repo"),
     });
     files.push(planned(ir.root, "AGENTS.md", content, "exact", "CLAUDE.md", "Canonical portable instructions"));
     items.push({
@@ -105,15 +108,26 @@ export function emitAgentsMd(ir: ProjectIR): AgentsMdEmission {
   }
 
   for (const doc of globalInstructions) {
+    const content = renderAgentsMd({ title: "User instructions", instructions: [doc], rules: [] });
     files.push({
       path: "~/.config/opencode/AGENTS.md",
-      absolutePath: doc.source.path.replace(/[/\\]\.claude[/\\]CLAUDE\.md$/, `${path.sep}.config${path.sep}opencode${path.sep}AGENTS.md`),
-      content: renderAgentsMd({ title: "User instructions", instructions: [doc], rules: [] }),
+      absolutePath: path.join(ir.homeDir, ".config", "opencode", "AGENTS.md"),
+      content,
       encoding: "utf8",
       fidelity: "exact",
       source: doc.source.path,
       target: "agents-md",
       reason: "Global user instructions",
+    });
+    files.push({
+      path: "~/.codex/AGENTS.md",
+      absolutePath: path.join(ir.homeDir, ".codex", "AGENTS.md"),
+      content,
+      encoding: "utf8",
+      fidelity: "exact",
+      source: doc.source.path,
+      target: "codex",
+      reason: "Codex user-level instructions",
     });
     items.push({
       source: doc.source.path,
@@ -131,6 +145,8 @@ function renderAgentsMd(input: {
   instructions: InstructionDoc[];
   rules: RuleDoc[];
   commands?: CommandDoc[];
+  permissions?: ProjectIR["permissions"];
+  agents?: ProjectIR["agents"];
 }): string {
   const firstInstruction = input.instructions[0]?.content.trimStart() ?? "";
   const skipGeneratedTitle = /^#\s+/.test(firstInstruction);
@@ -152,25 +168,70 @@ function renderAgentsMd(input: {
     parts.push("## Commands");
     for (const command of input.commands) {
       const body = command.body.trim();
-      if (!commandBodyStartsWithHeading(body, command.name)) {
-        parts.push(`### ${command.name}`);
-        if (command.description) {
-          parts.push(command.description, "");
-        }
-      } else if (command.description) {
-        parts.push(`### ${command.name}`, command.description, "");
+      parts.push(`### ${command.name}`);
+      if (command.description) {
+        parts.push(command.description, "");
       }
       parts.push(demoteMarkdownHeadings(stripLeadingCommandHeading(body, command.name)), "");
+    }
+  }
+  if (input.permissions && (input.permissions.deny.length > 0 || input.permissions.ask.length > 0 || input.permissions.allow.length > 0)) {
+    parts.push("## Permissions");
+    if (input.permissions.deny.length > 0) {
+      parts.push("Do not perform these denied actions:");
+      for (const rule of input.permissions.deny) {
+        parts.push(`- ${rule}`);
+      }
+      parts.push("");
+    }
+    if (input.permissions.ask.length > 0) {
+      parts.push("Ask before:");
+      for (const rule of input.permissions.ask) {
+        parts.push(`- ${rule}`);
+      }
+      parts.push("");
+    }
+    if (input.permissions.allow.length > 0) {
+      parts.push("Allowed:");
+      for (const rule of input.permissions.allow) {
+        parts.push(`- ${rule}`);
+      }
+      parts.push("");
+    }
+  }
+  if (input.agents && input.agents.length > 0) {
+    parts.push("## Subagents");
+    for (const agent of input.agents) {
+      parts.push(`### ${agent.name}`);
+      if (agent.description) {
+        parts.push(agent.description, "");
+      }
+      if (agent.tools && agent.tools.length > 0) {
+        parts.push(`Tools: ${agent.tools.join(", ")}`, "");
+      }
+      parts.push(agent.body.trim(), "");
     }
   }
   parts.push(MANAGED_END, "");
   return parts.join("\n");
 }
 
+function hasGuidance(ir: ProjectIR): boolean {
+  return ir.permissions.deny.length > 0 || ir.permissions.ask.length > 0 || ir.agents.length > 0;
+}
+
+function normalizeHeading(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[-_]+/g, " ")
+    .replace(/\s+/g, " ");
+}
+
 function commandBodyStartsWithHeading(body: string, name: string): boolean {
   const first = body.split(/\r?\n/).find((line) => line.trim() !== "");
   const heading = first?.match(/^#{1,6}\s+(.+?)\s*$/);
-  return Boolean(heading?.[1] && heading[1].trim().toLowerCase() === name.toLowerCase());
+  return Boolean(heading?.[1] && normalizeHeading(heading[1]) === normalizeHeading(name));
 }
 
 function stripLeadingCommandHeading(body: string, name: string): string {

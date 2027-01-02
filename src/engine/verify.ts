@@ -143,6 +143,7 @@ export async function verifyProject(
   findings.push(...(await verifyWithOpenCode(resolved, options)));
   findings.push(...(await findInstructionCoexistence(resolved)));
   findings.push(...(await verifyGeneratedToolNames(resolved, managed)));
+  findings.push(...(await verifyCodexPermissionCarryover(resolved)));
 
   const ok = findings.every((finding) => finding.severity !== "error");
   return { ok, findings };
@@ -197,6 +198,51 @@ async function verifyGeneratedToolNames(
     }
   }
   return findings;
+}
+
+async function verifyCodexPermissionCarryover(root: string): Promise<LintFinding[]> {
+  const settingsPath = path.join(root, ".claude", "settings.json");
+  const settingsText = await readTextIfExists(settingsPath);
+  if (!settingsText) {
+    return [];
+  }
+  let deny: string[] = [];
+  try {
+    const parsed = JSON.parse(settingsText) as { permissions?: { deny?: unknown } };
+    deny = Array.isArray(parsed.permissions?.deny) ? parsed.permissions.deny.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+  if (deny.length === 0) {
+    return [];
+  }
+  const agents = (await readTextIfExists(path.join(root, "AGENTS.md"))) ?? "";
+  const toml = (await readTextIfExists(path.join(root, ".codex", "config.toml"))) ?? "";
+  const rules = (await readTextIfExists(path.join(root, ".codex", "rules", "rigswap.rules"))) ?? "";
+  const missing = deny.filter((rule) => !agents.includes(rule) && !toml.includes(rule) && !rules.includes(rule.replace(/^Bash\(|\)$/g, "").replace(/\*+$/, "")));
+  if (missing.length === 0 && (toml.includes("deny") || rules.includes("forbidden") || agents.includes("Permissions"))) {
+    return [
+      {
+        id: "codex-permissions-partial",
+        severity: "warning",
+        path: "AGENTS.md",
+        message: "Codex permission mapping is partial; deny rules were preserved as guidance and policy where possible.",
+        hint: "Review AGENTS.md and .codex policy files to confirm every deny rule is enforced.",
+      },
+    ];
+  }
+  if (missing.length === 0) {
+    return [];
+  }
+  return [
+    {
+      id: "codex-deny-missing",
+      severity: "warning",
+      path: settingsPath,
+      message: `Deny rules were not fully preserved for Codex: ${missing.join(", ")}.`,
+      hint: "Re-run migrate with --target codex and review AGENTS.md plus .codex policy files.",
+    },
+  ];
 }
 
 async function verifyWithOpenCode(

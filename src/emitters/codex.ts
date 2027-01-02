@@ -1,4 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
+import { normalizeText } from "../fsutil.js";
 import path from "node:path";
 import { stringify as stringifyToml } from "smol-toml";
 import { stringifyFrontmatter } from "../frontmatter.js";
@@ -6,7 +7,7 @@ import { envVarNameFromRef, looksLikeSecretValue, placeholderEnvName } from "../
 import { logicalTierFromModel, type BackendPreset } from "../mappers.js";
 import { isRemoteTransport, mapMcpArgs, mapMcpUrl, oauthRecord } from "../mcp.js";
 import { assertSafeEmittedName, assertSafeRelativeAssetPath } from "../pathsafety.js";
-import type { PlanItem, PlannedFile, ProjectIR } from "../types.js";
+import type { AgentDoc, McpServer, PlanItem, PlannedFile, ProjectIR } from "../types.js";
 
 export interface CodexEmission {
   files: PlannedFile[];
@@ -31,70 +32,11 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     },
   };
 
-  if (ir.mcpServers.length > 0) {
-    const mcpServers: Record<string, unknown> = {};
-    for (const server of ir.mcpServers) {
-      if (!isRemoteTransport(server.transport) && (server.transport === "stdio" || server.command)) {
-        const env: Record<string, string> = {};
-        const envVars: string[] = [];
-        for (const [key, value] of Object.entries(server.env)) {
-          const ref = envVarNameFromRef(value);
-          if (ref) {
-            envVars.push(ref);
-            continue;
-          }
-          if (looksLikeSecretValue(value) || /(?:key|token|secret|password)/i.test(key)) {
-            envVars.push(placeholderEnvName(server.id, key));
-            continue;
-          }
-          env[key] = value;
-        }
-        mcpServers[server.id] = {
-          command: server.command ?? "",
-          args: mapMcpArgs(server, "codex"),
-          ...(Object.keys(env).length > 0 ? { env } : {}),
-          ...(envVars.length > 0 ? { env_vars: [...new Set(envVars)] } : {}),
-          ...(server.cwd ? { cwd: server.cwd } : {}),
-        };
-      } else {
-        const httpHeaders: Record<string, string> = {};
-        const envHttpHeaders: Record<string, string> = {};
-        let bearerTokenEnvVar: string | undefined;
-        for (const [key, value] of Object.entries(server.headers)) {
-          const bearerVar = bearerTokenEnvVarFromHeader(key, value);
-          if (bearerVar) {
-            bearerTokenEnvVar = bearerVar;
-            continue;
-          }
-          const ref = envVarNameFromRef(value.replace(/^Bearer\s+/i, ""));
-          if (ref) {
-            envHttpHeaders[key] = ref;
-            continue;
-          }
-          if (looksLikeSecretValue(value)) {
-            envHttpHeaders[key] = placeholderEnvName(server.id, key);
-            continue;
-          }
-          httpHeaders[key] = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "");
-        }
-        const oauth = oauthRecord(server);
-        const oauthClientId =
-          oauth && typeof oauth.clientId === "string"
-            ? envVarNameFromRef(oauth.clientId) ?? oauth.clientId
-            : oauth && typeof oauth.client_id === "string"
-              ? envVarNameFromRef(oauth.client_id) ?? oauth.client_id
-              : undefined;
-        mcpServers[server.id] = {
-          url: mapMcpUrl(server, "codex"),
-          ...(server.transport === "sse" ? { transport: "sse" } : {}),
-          ...(bearerTokenEnvVar ? { bearer_token_env_var: bearerTokenEnvVar } : {}),
-          ...(Object.keys(httpHeaders).length > 0 ? { http_headers: httpHeaders } : {}),
-          ...(Object.keys(envHttpHeaders).length > 0 ? { env_http_headers: envHttpHeaders } : {}),
-          ...(oauthClientId ? { oauth_client_id: oauthClientId } : {}),
-        };
-      }
-    }
-    tomlDoc.mcp_servers = mcpServers;
+  applyCodexPermissions(tomlDoc, ir);
+
+  const projectServers = serversForScope(ir, "project");
+  if (projectServers.length > 0) {
+    tomlDoc.mcp_servers = mapCodexServers(projectServers);
   }
 
   const header = [
@@ -103,6 +45,67 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     "# Codex / T3 Code read AGENTS.md for project instructions.",
     "",
   ].join("\n");
+
+  items.push({
+    source: ".mcp.json",
+    destination: ".codex/config.toml",
+    fidelity: ir.mcpServers.length > 0 ? "exact" : "partial",
+    notes: "MCP entries and LiteLLM provider block. Instructions live in AGENTS.md.",
+  });
+
+  if (ir.permissions.deny.length > 0 || ir.permissions.ask.length > 0 || ir.permissions.allow.length > 0) {
+    items.push({
+      source: ".claude/settings.json permissions",
+      destination: ".codex/config.toml + .codex/rules/rigswap.rules + AGENTS.md",
+      fidelity: "partial",
+      notes: "Claude allow/ask/deny rules map to Codex sandbox, approval, permission profiles, and execpolicy rules. Unmapped rules stay in AGENTS.md.",
+    });
+  }
+
+  const rulesFile = renderCodexRules(ir);
+  if (rulesFile) {
+    files.push({
+      path: ".codex/rules/rigswap.rules",
+      absolutePath: path.join(ir.root, ".codex", "rules", "rigswap.rules"),
+      content: rulesFile,
+      encoding: "utf8",
+      fidelity: "partial",
+      source: ".claude/settings.json",
+      target: "codex",
+      reason: "Codex execpolicy rules from Claude permissions",
+    });
+  }
+
+  for (const agent of ir.agents) {
+    const name = assertSafeEmittedName(agent.name, "agent name");
+    const dest = agent.source.scope === "global" ? `~/.codex/agents/${name}.toml` : `.codex/agents/${name}.toml`;
+    const absolutePath =
+      agent.source.scope === "global"
+        ? path.join(ir.homeDir, ".codex", "agents", `${name}.toml`)
+        : path.join(ir.root, ".codex", "agents", `${name}.toml`);
+    files.push({
+      path: dest,
+      absolutePath,
+      content: renderCodexAgent(agent),
+      encoding: "utf8",
+      fidelity: "partial",
+      source: agent.source.path,
+      target: "codex",
+      reason: "Codex custom agent",
+    });
+    items.push({
+      source: agent.source.path,
+      destination: dest,
+      fidelity: "partial",
+      notes: "Claude subagent mapped to a Codex custom agent. Tool restrictions are documented because Codex agents inherit the parent sandbox.",
+    });
+    const agentsTable = (tomlDoc.agents as Record<string, unknown> | undefined) ?? {};
+    agentsTable[name] = {
+      description: agent.description ?? agent.name,
+      config_file: agent.source.scope === "global" ? absolutePath : `agents/${name}.toml`,
+    };
+    tomlDoc.agents = agentsTable;
+  }
 
   files.push({
     path: ".codex/config.toml",
@@ -115,12 +118,33 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     reason: "Codex MCP servers and OpenAI-compatible provider",
   });
 
-  items.push({
-    source: ".mcp.json",
-    destination: ".codex/config.toml",
-    fidelity: ir.mcpServers.length > 0 ? "exact" : "partial",
-    notes: "MCP entries and LiteLLM provider block. Instructions live in AGENTS.md.",
-  });
+  const globalServers = serversForScope(ir, "global");
+  if (ir.scope === "all" && (globalServers.length > 0 || ir.instructions.some((doc) => doc.source.scope === "global"))) {
+    const globalToml: Record<string, unknown> = {
+      model: defaultTier,
+      model_provider: "litellm",
+      model_providers: tomlDoc.model_providers,
+    };
+    if (globalServers.length > 0) {
+      globalToml.mcp_servers = mapCodexServers(globalServers);
+    }
+    files.push({
+      path: "~/.codex/config.toml",
+      absolutePath: path.join(ir.homeDir, ".codex", "config.toml"),
+      content: `${header}${stringifyToml(globalToml)}\n`,
+      encoding: "utf8",
+      fidelity: "partial",
+      source: "~/.claude.json",
+      target: "codex",
+      reason: "Codex user-level MCP and model config",
+    });
+    items.push({
+      source: "~/.claude.json",
+      destination: "~/.codex/config.toml",
+      fidelity: "partial",
+      notes: "Global MCP and model routing go to ~/.codex/config.toml.",
+    });
+  }
 
   if (ir.commands.length > 0) {
     items.push({
@@ -159,7 +183,7 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     for (const asset of skill.assets) {
       const safeAsset = assertSafeRelativeAssetPath(asset, "skill asset");
       const from = path.join(path.dirname(skill.source.path), asset);
-      const content = await readFile(from, "utf8").catch(() => "");
+      const content = normalizeText(await readFile(from, "utf8").catch(() => ""));
       const mode = await stat(from)
         .then((info) => info.mode & 0o777)
         .catch(() => undefined);
@@ -186,6 +210,174 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
   }
 
   return { files, items };
+}
+
+function serversForScope(ir: ProjectIR, which: "project" | "global"): McpServer[] {
+  if (ir.scope === "all") {
+    return ir.mcpServers.filter((server) => (which === "global" ? server.source.scope === "global" : server.source.scope !== "global"));
+  }
+  if (ir.scope === "global") {
+    return which === "global" ? ir.mcpServers : [];
+  }
+  return which === "global" ? [] : ir.mcpServers;
+}
+
+function mapCodexServers(servers: McpServer[]): Record<string, unknown> {
+  const mcpServers: Record<string, unknown> = {};
+  for (const server of servers) {
+    if (!isRemoteTransport(server.transport) && (server.transport === "stdio" || server.command)) {
+      const env: Record<string, string> = {};
+      const envVars: string[] = [];
+      for (const [key, value] of Object.entries(server.env)) {
+        const ref = envVarNameFromRef(value);
+        if (ref) {
+          envVars.push(ref);
+          continue;
+        }
+        if (looksLikeSecretValue(value) || /(?:key|token|secret|password)/i.test(key)) {
+          envVars.push(placeholderEnvName(server.id, key));
+          continue;
+        }
+        env[key] = value;
+      }
+      mcpServers[server.id] = {
+        command: server.command ?? "",
+        args: mapMcpArgs(server, "codex"),
+        ...(Object.keys(env).length > 0 ? { env } : {}),
+        ...(envVars.length > 0 ? { env_vars: [...new Set(envVars)] } : {}),
+        ...(server.cwd ? { cwd: server.cwd } : {}),
+      };
+    } else {
+      const httpHeaders: Record<string, string> = {};
+      const envHttpHeaders: Record<string, string> = {};
+      let bearerTokenEnvVar: string | undefined;
+      for (const [key, value] of Object.entries(server.headers)) {
+        const bearerVar = bearerTokenEnvVarFromHeader(key, value);
+        if (bearerVar) {
+          bearerTokenEnvVar = bearerVar;
+          continue;
+        }
+        const ref = envVarNameFromRef(value.replace(/^Bearer\s+/i, ""));
+        if (ref) {
+          envHttpHeaders[key] = ref;
+          continue;
+        }
+        if (looksLikeSecretValue(value)) {
+          envHttpHeaders[key] = placeholderEnvName(server.id, key);
+          continue;
+        }
+        httpHeaders[key] = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, "");
+      }
+      const oauth = oauthRecord(server);
+      const oauthClientId =
+        oauth && typeof oauth.clientId === "string"
+          ? envVarNameFromRef(oauth.clientId) ?? oauth.clientId
+          : oauth && typeof oauth.client_id === "string"
+            ? envVarNameFromRef(oauth.client_id) ?? oauth.client_id
+            : undefined;
+      mcpServers[server.id] = {
+        url: mapMcpUrl(server, "codex"),
+        ...(server.transport === "sse" ? { transport: "sse" } : {}),
+        ...(bearerTokenEnvVar ? { bearer_token_env_var: bearerTokenEnvVar } : {}),
+        ...(Object.keys(httpHeaders).length > 0 ? { http_headers: httpHeaders } : {}),
+        ...(Object.keys(envHttpHeaders).length > 0 ? { env_http_headers: envHttpHeaders } : {}),
+        ...(oauthClientId ? { oauth_client_id: oauthClientId } : {}),
+      };
+    }
+  }
+  return mcpServers;
+}
+
+function applyCodexPermissions(tomlDoc: Record<string, unknown>, ir: ProjectIR): void {
+  const hasPermissions = ir.permissions.deny.length + ir.permissions.ask.length + ir.permissions.allow.length > 0;
+  if (!hasPermissions) {
+    return;
+  }
+  tomlDoc.approval_policy = ir.permissions.ask.length > 0 || ir.permissions.deny.length > 0 ? "on-request" : "never";
+  const filesystem: Record<string, string> = { ".": "write" };
+  for (const rule of ir.permissions.deny) {
+    const readPath = parseReadRule(rule);
+    if (readPath) {
+      filesystem[readPath] = "deny";
+    }
+  }
+  if (Object.keys(filesystem).length > 1) {
+    tomlDoc.default_permissions = "rigswap";
+    tomlDoc.permissions = {
+      rigswap: {
+        description: "Migrated Claude project permissions",
+        filesystem: {
+          ":minimal": "read",
+          ":workspace_roots": filesystem,
+        },
+      },
+    };
+  } else {
+    tomlDoc.sandbox_mode = "workspace-write";
+  }
+}
+
+function renderCodexRules(ir: ProjectIR): string | undefined {
+  const lines = ["# Generated by rigswap from Claude permission rules.", ""];
+  let count = 0;
+  for (const rule of ir.permissions.deny) {
+    const pattern = bashPattern(rule);
+    if (!pattern) continue;
+    lines.push(
+      "prefix_rule(",
+      `    pattern = [${pattern.map((token) => JSON.stringify(token)).join(", ")}],`,
+      '    decision = "forbidden",',
+      `    justification = ${JSON.stringify(`Denied by migrated Claude rule ${rule}`)},`,
+      ")",
+      "",
+    );
+    count += 1;
+  }
+  for (const rule of ir.permissions.ask) {
+    const pattern = bashPattern(rule);
+    if (!pattern) continue;
+    lines.push(
+      "prefix_rule(",
+      `    pattern = [${pattern.map((token) => JSON.stringify(token)).join(", ")}],`,
+      '    decision = "prompt",',
+      `    justification = ${JSON.stringify(`Approval required by migrated Claude rule ${rule}`)},`,
+      ")",
+      "",
+    );
+    count += 1;
+  }
+  return count > 0 ? `${lines.join("\n")}` : undefined;
+}
+
+function renderCodexAgent(agent: AgentDoc): string {
+  const instructions = [
+    agent.body.trim(),
+    agent.tools && agent.tools.length > 0 ? `Allowed tools: ${agent.tools.join(", ")}. Do not use tools outside this list.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return stringifyToml({
+    name: agent.name,
+    description: agent.description ?? agent.name,
+    developer_instructions: instructions || agent.name,
+  }) + "\n";
+}
+
+function parseReadRule(rule: string): string | undefined {
+  const match = rule.match(/^Read\((.+)\)$/i);
+  if (!match?.[1]) return undefined;
+  return match[1].replace(/^\.\//, "");
+}
+
+function bashPattern(rule: string): string[] | undefined {
+  const match = rule.match(/^Bash\((.+)\)$/i);
+  if (!match?.[1]) return undefined;
+  const tokens = match[1]
+    .replace(/\*+$/g, "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  return tokens.length > 0 ? tokens : undefined;
 }
 
 function bearerTokenEnvVarFromHeader(headerName: string, value: string): string | undefined {

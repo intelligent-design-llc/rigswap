@@ -3,12 +3,13 @@ import {
   copyFileEnsuringDir,
   ensureDir,
   missingAncestors,
+  normalizeText,
   pathExists,
   readTextIfExists,
   sha256,
   writeText,
 } from "../fsutil.js";
-import { assertPathInsideRoot, isPathInsideRoot } from "../pathsafety.js";
+import { assertPathInsideRoot, assertRealPathInsideRoot, isPathInsideRoot } from "../pathsafety.js";
 import { targetCollidesWithProtected } from "../samefile.js";
 import type { BackupManifest, MigrationPlan, RunManifest } from "../types.js";
 import { STATE_DIR, VERSION } from "../version.js";
@@ -26,13 +27,17 @@ export async function migratePlan(
   plan: MigrationPlan,
   options: { dryRun: boolean; skipGitignore?: boolean },
 ): Promise<MigrateResult> {
-  assertPlanContained(plan);
+  await assertPlanContained(plan);
   const diffs = await diffPlan(plan);
   const changing = diffs.filter((diff) => diff.status !== "unchanged");
   const skipped = plan.skippedSourceFiles ?? [];
   if (options.dryRun) {
+    const written = changing.map((diff) => diff.path);
+    if (!options.skipGitignore && (await gitignoreWouldChange(plan.root))) {
+      written.push(".gitignore");
+    }
     return {
-      written: changing.map((diff) => diff.path),
+      written,
       unchanged: diffs.filter((diff) => diff.status === "unchanged").map((diff) => diff.path),
       dryRun: true,
       ...(skipped.length > 0 ? { skippedSourceFiles: skipped } : {}),
@@ -64,7 +69,7 @@ export async function migratePlan(
   const written: string[] = [];
   const createdDirs = new Set<string>();
   for (const file of plan.files) {
-    const absolutePath = assertPlanPath(plan, file.absolutePath, `write target ${file.path}`);
+    const absolutePath = await assertPlanPath(plan, file.absolutePath, `write target ${file.path}`);
     if (plan.protectedPaths && (await targetCollidesWithProtected(absolutePath, plan.protectedPaths))) {
       continue;
     }
@@ -79,6 +84,7 @@ export async function migratePlan(
     const record: BackupManifest["files"][number] = {
       path: file.path,
       existed: current !== undefined,
+      generatedHash: sha256(normalizeText(file.content)),
     };
     if (current !== undefined) {
       const backupPath = path.join("files", backupKey(file.path));
@@ -111,7 +117,7 @@ export async function migratePlan(
 async function writeRunManifest(plan: MigrationPlan, backupId: string): Promise<void> {
   const files: Record<string, string> = {};
   for (const file of plan.files) {
-    files[file.path] = sha256(file.content);
+    files[file.path] = sha256(normalizeText(file.content));
   }
   const manifest: RunManifest = {
     version: VERSION,
@@ -192,21 +198,26 @@ export async function copyBackupFile(from: string, to: string): Promise<void> {
   await copyFileEnsuringDir(from, to);
 }
 
-function assertPlanContained(plan: MigrationPlan): void {
+async function assertPlanContained(plan: MigrationPlan): Promise<void> {
   for (const file of plan.files) {
-    assertPlanPath(plan, path.resolve(file.absolutePath), `planned file ${file.path}`);
+    await assertPlanPath(plan, path.resolve(file.absolutePath), `planned file ${file.path}`);
   }
 }
 
-function assertPlanPath(plan: MigrationPlan, target: string, label: string): string {
+async function assertPlanPath(plan: MigrationPlan, target: string, label: string): Promise<string> {
   const resolved = path.resolve(target);
   if (isPathInsideRoot(plan.root, resolved)) {
-    return resolved;
+    return assertRealPathInsideRoot(plan.root, resolved, label);
   }
   if (plan.homeDir && isPathInsideRoot(plan.homeDir, resolved)) {
-    return resolved;
+    return assertRealPathInsideRoot(plan.homeDir, resolved, label);
   }
   return assertPathInsideRoot(plan.root, resolved, label);
+}
+
+async function gitignoreWouldChange(root: string): Promise<boolean> {
+  const current = (await readTextIfExists(path.join(root, ".gitignore"))) ?? "";
+  return !current.split(/\r?\n/).includes(".rigswap/");
 }
 
 function ancestorRootFor(plan: MigrationPlan, absolutePath: string): string {
