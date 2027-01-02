@@ -200,7 +200,7 @@ describe("v0.8.2 verify, extends, Codex skills, and CLI polish", () => {
   });
 
   it("reports version 0.8.2", () => {
-    expect(VERSION).toBe("0.8.4");
+    expect(VERSION).toBe("0.8.5");
   });
 });
 

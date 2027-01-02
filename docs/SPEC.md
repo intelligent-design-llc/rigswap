@@ -1,7 +1,7 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.8.4  
+**Status:** v0.8.5  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
@@ -134,7 +134,7 @@ v0.8.1 skips writes when a target resolves to a source through a symlink, hard l
 
 v0.8.2 makes migrate report skipped linked sources, polishes tool-name rewrites, emits Codex `.agents/skills`, checks generated skill Markdown in verify, reports the 1 MB extends cap after chunked aborts, returns exit `0` for `--help` / `--version`, and writes `--global` / `--scope global|all` migrate output under the home directory instead of a literal `~/` folder.
 
-v0.8.4 maps Claude `:*` Bash rules to Codex prefix rules that match real commands, merges existing OpenCode and Codex config including unmanaged keys, copies binary skill assets byte-for-byte, refuses migrate/init on malformed source config, and keeps refused rollback from changing files.
+v0.8.5 classifies each permission rule as ENFORCED, PARTIAL, or UNENFORCED, preserves existing deny rules, and updates previously generated MCP servers and permissions on sync.
 
 ---
 

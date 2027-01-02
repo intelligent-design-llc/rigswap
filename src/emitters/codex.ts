@@ -1,12 +1,10 @@
 import { stat } from "node:fs/promises";
 import { readSkillAsset, readTextIfExists } from "../fsutil.js";
+import { readManagedState } from "../engine/managed-state.js";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import {
-  filesystemPathFromRule,
-  mapClaudePermissionToCodex,
-  renderCodexPrefixRules,
-} from "../codex-rules.js";
+import { filesystemPathFromRule, renderCodexPrefixRules } from "../codex-rules.js";
+import { codexPartialPrefix, codexPrefixFor, parsePermissionRule } from "../permissions/enforce.js";
 import { stringifyFrontmatter } from "../frontmatter.js";
 import { envVarNameFromRef, looksLikeSecretValue, placeholderEnvName } from "../secrets.js";
 import { logicalTierFromModel, type BackendPreset } from "../mappers.js";
@@ -82,7 +80,7 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     });
   }
 
-  for (const agent of ir.agents) {
+  for (const agent of ir.agents.filter((item) => ir.scope === "all" || item.source.scope !== "global" || ir.scope === "global")) {
     const name = assertSafeEmittedName(agent.name, "agent name");
     const dest = agent.source.scope === "global" ? `~/.codex/agents/${name}.toml` : `.codex/agents/${name}.toml`;
     const absolutePath =
@@ -105,12 +103,14 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
       fidelity: "partial",
       notes: "Claude subagent mapped to a Codex custom agent. Tool restrictions are documented because Codex agents inherit the parent sandbox.",
     });
-    const agentsTable = (tomlDoc.agents as Record<string, unknown> | undefined) ?? {};
-    agentsTable[name] = {
-      description: agent.description ?? agent.name,
-      config_file: `agents/${name}.toml`,
-    };
-    tomlDoc.agents = agentsTable;
+    if (agent.source.scope !== "global" || ir.scope === "global") {
+      const agentsTable = (tomlDoc.agents as Record<string, unknown> | undefined) ?? {};
+      agentsTable[name] = {
+        description: agent.description ?? agent.name,
+        config_file: `agents/${name}.toml`,
+      };
+      tomlDoc.agents = agentsTable;
+    }
   }
 
   const projectConfigPath = path.join(ir.root, ".codex/config.toml");
@@ -265,6 +265,7 @@ function mapCodexServers(servers: McpServer[]): Record<string, unknown> {
       }
       mcpServers[server.id] = {
         command: server.command ?? "",
+        ...(server.disabled ? { enabled: false } : {}),
         args: mapMcpArgs(server, "codex"),
         ...(Object.keys(env).length > 0 ? { env } : {}),
         ...(envVars.length > 0 ? { env_vars: [...new Set(envVars)] } : {}),
@@ -300,6 +301,7 @@ function mapCodexServers(servers: McpServer[]): Record<string, unknown> {
             : undefined;
       mcpServers[server.id] = {
         url: mapMcpUrl(server, "codex"),
+        ...(server.disabled ? { enabled: false } : {}),
         ...(server.transport === "sse" ? { transport: "sse" } : {}),
         ...(bearerTokenEnvVar ? { bearer_token_env_var: bearerTokenEnvVar } : {}),
         ...(Object.keys(httpHeaders).length > 0 ? { http_headers: httpHeaders } : {}),
@@ -318,21 +320,25 @@ function applyCodexPermissions(tomlDoc: Record<string, unknown>, permissions: Pr
   if (permissions.ask.length > 0 || permissions.deny.length > 0) {
     tomlDoc.approval_policy = "on-request";
   }
-  const filesystem: Record<string, string> = { ".": "write" };
+  const filesystem: Record<string, unknown> = { ":workspace_roots": { ".": "write" } };
+  const workspace = filesystem[":workspace_roots"] as Record<string, string>;
   for (const rule of permissions.deny) {
     const deniedPath = filesystemPathFromRule(rule);
-    if (deniedPath) {
-      filesystem[deniedPath] = "deny";
+    if (!deniedPath) continue;
+    if (deniedPath.startsWith("//") || deniedPath.startsWith("/")) {
+      filesystem[deniedPath.replace(/^\/\//, "/")] = "deny";
+    } else {
+      workspace[deniedPath] = "deny";
     }
   }
-  if (Object.keys(filesystem).length > 1) {
+  if (Object.keys(workspace).length > 1 || Object.keys(filesystem).length > 1) {
     tomlDoc.default_permissions = "rigswap";
     tomlDoc.permissions = {
       rigswap: {
         description: "Migrated project permissions",
         filesystem: {
-          ":minimal": "read",
-          ":workspace_roots": filesystem,
+          ":root": "read",
+          ...filesystem,
         },
       },
     };
@@ -342,11 +348,23 @@ function applyCodexPermissions(tomlDoc: Record<string, unknown>, permissions: Pr
 }
 
 function renderCodexRules(permissions: ProjectIR["permissions"]): string | undefined {
-  return renderCodexPrefixRules([
-    ...permissions.deny.map((rule) => mapClaudePermissionToCodex(rule, "forbidden")),
-    ...permissions.ask.map((rule) => mapClaudePermissionToCodex(rule, "prompt")),
-    ...permissions.allow.map((rule) => mapClaudePermissionToCodex(rule, "allow")),
-  ]);
+  const mapped = [
+    ...permissions.deny.map((rule) => codexMapped(rule, "forbidden")),
+    ...permissions.ask.map((rule) => codexMapped(rule, "prompt")),
+    ...permissions.allow.map((rule) => codexMapped(rule, "allow")),
+  ].filter((rule) => rule.pattern);
+  return renderCodexPrefixRules(mapped);
+}
+
+function codexMapped(rule: string, decision: "allow" | "prompt" | "forbidden") {
+  const parsed = parsePermissionRule(rule, decision === "forbidden" ? "deny" : decision === "prompt" ? "ask" : "allow");
+  const pattern = codexPrefixFor(parsed) ?? codexPartialPrefix(parsed);
+  return {
+    source: rule,
+    decision,
+    enforceable: Boolean(pattern),
+    ...(pattern ? { pattern } : {}),
+  };
 }
 
 function hasPermissionRules(permissions: ProjectIR["permissions"]): boolean {
@@ -360,7 +378,7 @@ function permissionsForScope(ir: ProjectIR, which: "project" | "global"): Projec
       : (ir.repoPermissions ?? ir.permissions);
   }
   if (ir.scope === "global") {
-    return which === "global" ? ir.permissions : { allow: [], ask: [], deny: [] };
+    return ir.permissions;
   }
   return which === "global" ? { allow: [], ask: [], deny: [] } : ir.permissions;
 }
@@ -379,6 +397,17 @@ async function mergeCodexToml(absolutePath: string, generatedText: string): Prom
   }
   const generated = parseToml(generatedText) as Record<string, unknown>;
   const merged = mergeTomlPreferExisting(generated, existing);
+  reconcileCodexPermissions(merged, existing);
+  const managed = await readManagedState(path.dirname(path.dirname(absolutePath)));
+  if (isPlainObject(merged.mcp_servers) && isPlainObject(generated.mcp_servers)) {
+    for (const id of managed.mcpServers) {
+      if (generated.mcp_servers[id] === undefined) {
+        delete merged.mcp_servers[id];
+      } else {
+        merged.mcp_servers[id] = generated.mcp_servers[id];
+      }
+    }
+  }
   const header = generatedText.split("\n").filter((line) => line.startsWith("#") || line === "").slice(0, 4).join("\n");
   return `${header}${stringifyToml(merged)}\n`;
 }
@@ -403,6 +432,29 @@ function mergeTomlPreferExisting(
     }
   }
   return result;
+}
+
+function reconcileCodexPermissions(merged: Record<string, unknown>, existing: Record<string, unknown>): void {
+  if (typeof existing.default_permissions === "string" && existing.default_permissions !== "rigswap" && merged.permissions) {
+    const profileName = existing.default_permissions;
+    const permissions = isPlainObject(merged.permissions) ? merged.permissions : {};
+    const active = isPlainObject(permissions[profileName]) ? permissions[profileName] : {};
+    const rigswap = isPlainObject(permissions.rigswap) ? permissions.rigswap : {};
+    permissions[profileName] = mergeProfile(active, rigswap);
+    merged.permissions = permissions;
+    merged.default_permissions = profileName;
+  }
+  if (existing.sandbox_mode !== undefined && merged.default_permissions) {
+    delete merged.sandbox_mode;
+  }
+}
+
+function mergeProfile(active: Record<string, unknown>, rigswap: Record<string, unknown>): Record<string, unknown> {
+  const filesystem = {
+    ...(isPlainObject(active.filesystem) ? active.filesystem : {}),
+    ...(isPlainObject(rigswap.filesystem) ? rigswap.filesystem : {}),
+  };
+  return { ...active, ...rigswap, filesystem };
 }
 
 function isManagedCodexKey(key: string): boolean {

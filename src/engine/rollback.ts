@@ -49,7 +49,14 @@ export async function rollbackMigration(root: string, backupId?: string, homeDir
     }
     const target = resolveRollbackTarget(resolved, file.path, resolvedHome);
     const current = await readBytesIfExists(target);
-    if (current !== undefined && sha256(current) !== file.generatedHash && sha256(normalizeMaybe(current)) !== file.generatedHash) {
+    const latest = await latestRecordedHash(resolved, file.path);
+    const matchesLatest = current !== undefined && latest !== undefined && sha256(current) === latest;
+    if (
+      current !== undefined &&
+      !matchesLatest &&
+      sha256(current) !== file.generatedHash &&
+      sha256(normalizeMaybe(current)) !== file.generatedHash
+    ) {
       drifted.push(file.path);
     }
   }
@@ -178,6 +185,7 @@ async function pruneRigswapState(root: string): Promise<void> {
   }
   await removeIfExists(path.join(stateDir, "manifest.json"));
   await removeIfExists(path.join(stateDir, "state.json"));
+  await removeIfExists(path.join(stateDir, "managed.json"));
   await removeIfExists(backupsDir);
   await removeEmptyDir(stateDir);
   if (await pathExists(stateDir)) {
@@ -197,11 +205,13 @@ async function assertRollbackAllSafe(root: string, homeDir?: string): Promise<vo
   if (!(await pathExists(backupsDir))) {
     return;
   }
-  const ids = (await readdir(backupsDir, { withFileTypes: true }))
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort()
-    .reverse();
+  const ids = [];
+  for (const entry of (await readdir(backupsDir, { withFileTypes: true })).filter((item) => item.isDirectory())) {
+    if (await pathExists(path.join(backupsDir, entry.name, "manifest.json"))) {
+      ids.push(entry.name);
+    }
+  }
+  ids.sort().reverse();
   const virtual = new Map<string, Buffer | undefined>();
   for (const id of ids) {
     const backupRoot = path.join(backupsDir, id);
@@ -245,6 +255,22 @@ async function latestBackupId(root: string): Promise<string | undefined> {
     return undefined;
   }
   const entries = await readdir(backupsDir, { withFileTypes: true });
-  const ids = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  const ids = [];
+  for (const entry of entries.filter((item) => item.isDirectory()).map((item) => item.name).sort()) {
+    if (await pathExists(path.join(backupsDir, entry, "manifest.json"))) {
+      ids.push(entry);
+    }
+  }
   return ids.at(-1);
+}
+
+async function latestRecordedHash(root: string, filePath: string): Promise<string | undefined> {
+  const text = await readTextIfExists(path.join(root, STATE_DIR, "manifest.json"));
+  if (!text) return undefined;
+  try {
+    const parsed = JSON.parse(text) as { files?: Record<string, string> };
+    return parsed.files?.[filePath];
+  } catch {
+    return undefined;
+  }
 }

@@ -232,6 +232,9 @@ async function verifyCodexPermissionCarryover(root: string): Promise<LintFinding
   if (deny.length === 0) {
     return [];
   }
+  if (!(await pathExists(path.join(root, ".codex", "config.toml"))) && !(await pathExists(path.join(root, ".codex", "rules", "rigswap.rules")))) {
+    return [];
+  }
   const agents = (await readTextIfExists(path.join(root, "AGENTS.md"))) ?? "";
   const toml = (await readTextIfExists(path.join(root, ".codex", "config.toml"))) ?? "";
   const rules = (await readTextIfExists(path.join(root, ".codex", "rules", "rigswap.rules"))) ?? "";

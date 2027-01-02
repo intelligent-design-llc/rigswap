@@ -1,4 +1,4 @@
-export const VERSION = "0.8.4";
+export const VERSION = "0.8.5";
 export const WINDSURF_RULE_CHAR_LIMIT = 12_000;
 export const TOOL_NAME = "rigswap";
 export const MANAGED_START = "<!-- rigswap:managed -->";

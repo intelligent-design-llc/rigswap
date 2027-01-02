@@ -306,6 +306,17 @@ async function collectSettings(
 
   if (settings.permissions && typeof settings.permissions === "object") {
     const permissions = settings.permissions as Record<string, unknown>;
+    for (const key of ["allow", "ask", "deny"] as const) {
+      if (permissions[key] !== undefined && !Array.isArray(permissions[key])) {
+        pushParseFinding(ir, {
+          id: "invalid-permissions",
+          severity: "error",
+          path: filePath,
+          message: `permissions.${key} must be an array of rule strings.`,
+        });
+        return;
+      }
+    }
     const allow = asStringArray(permissions.allow);
     const ask = asStringArray(permissions.ask);
     const deny = asStringArray(permissions.deny);

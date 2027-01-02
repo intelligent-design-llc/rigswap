@@ -20,7 +20,7 @@ afterEach(async () => {
   }
 });
 
-describe("v0.8.4 QA repros", () => {
+describe("v0.8.5 QA repros", () => {
   it("1. Codex :* deny rules match real commands under execpolicy prefix semantics", async () => {
     const root = await project();
     await mkdir(path.join(root, ".claude"), { recursive: true });
@@ -387,8 +387,8 @@ describe("v0.8.4 QA repros", () => {
     expect(`${opencode}\n${agents}\n${planned.stdout}`).toMatch(/rm|deny|disabled|docs/i);
   });
 
-  it("reports version 0.8.4", () => {
-    expect(VERSION).toBe("0.8.4");
+  it("reports version 0.8.5", () => {
+    expect(VERSION).toBe("0.8.5");
   });
 });
 

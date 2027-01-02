@@ -43,8 +43,10 @@ export function normalizeOpenCodeConfig(
   const next = { ...config };
   if (version === "v2") {
     next.mcp = normalizeMcpToV2(next.mcp);
-    if (next.permission && !next.permissions) {
-      next.permissions = permissionObjectToV2(next.permission);
+    const converted = next.permission ? permissionObjectToV2(next.permission) : [];
+    const current = Array.isArray(next.permissions) ? next.permissions : [];
+    if (converted.length > 0 || current.length > 0) {
+      next.permissions = [...converted, ...current];
     }
     delete next.permission;
     return next;

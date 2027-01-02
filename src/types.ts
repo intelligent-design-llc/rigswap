@@ -263,6 +263,7 @@ export interface MigrationPlan {
   opencodeVersionNote?: string;
   sources?: SourceId[];
   skippedSourceFiles?: string[];
+  enforcement?: Array<{ rule: string; target: string; status: string; note: string; unblocked: string[] }>;
   protectedPaths?: string[];
   homeDir?: string;
 }

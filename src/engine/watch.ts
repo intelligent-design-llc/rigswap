@@ -104,6 +104,9 @@ export function startWatch(targetPath: string, options: WatchOptions = {}): Watc
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       log(`watch error: ${message}`);
+      if (options.once) {
+        throw error;
+      }
     } finally {
       running = false;
       if (pending && !closed) {

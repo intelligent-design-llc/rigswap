@@ -267,7 +267,7 @@ export async function lintProject(ir: ProjectIR, options: LintOptions = {}): Pro
       id: "local-settings",
       severity: "warning",
       path: settingsFile.path,
-      message: "`.claude/settings.local.json` is machine-local and is not merged into shared `opencode.json`.",
+      message: "`.claude/settings.local.json` is machine-local and is not merged into shared target config.",
       hint: "Review local allow/ask/deny rules separately; keep committed harness config limited to shared settings.",
     });
   }

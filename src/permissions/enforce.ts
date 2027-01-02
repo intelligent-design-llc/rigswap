@@ -1,0 +1,330 @@
+import { codexPrefixMatches, parseCodexPrefixRules } from "../codex-rules.js";
+import type { PermissionSet, TargetId } from "../types.js";
+
+export type EnforcementStatus = "ENFORCED" | "PARTIAL" | "UNENFORCED";
+
+export interface PermissionRule {
+  raw: string;
+  tool: string;
+  pattern?: string;
+  effect: "allow" | "ask" | "deny";
+}
+
+export interface EnforcementResult {
+  rule: string;
+  effect: PermissionRule["effect"];
+  target: TargetId | "opencode" | "codex" | "cursor";
+  status: EnforcementStatus;
+  unblocked: string[];
+  note: string;
+}
+
+export interface OpenCodePermissionRule {
+  action: string;
+  resource: string;
+  effect: "allow" | "ask" | "deny";
+}
+
+export function parsePermissionRule(raw: string, effect: PermissionRule["effect"]): PermissionRule {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^([A-Za-z0-9_]+)(?:\((.*)\))?$/);
+  if (!match?.[1]) {
+    return { raw: trimmed, tool: trimmed, effect };
+  }
+  return {
+    raw: trimmed,
+    tool: match[1],
+    ...(match[2] !== undefined ? { pattern: match[2] } : {}),
+    effect,
+  };
+}
+
+export function permissionRules(permissions: PermissionSet): PermissionRule[] {
+  return [
+    ...permissions.allow.map((rule) => parsePermissionRule(rule, "allow")),
+    ...permissions.ask.map((rule) => parsePermissionRule(rule, "ask")),
+    ...permissions.deny.map((rule) => parsePermissionRule(rule, "deny")),
+  ];
+}
+
+export function claudeBashMatches(pattern: string | undefined, command: string): boolean {
+  if (pattern === undefined || pattern === "*") {
+    return true;
+  }
+  const normalized = pattern.endsWith(":*") ? `${pattern.slice(0, -2)} *` : pattern;
+  return globMatch(normalized, command, { trailingBare: normalized.endsWith(" *") && countStars(normalized) === 1 });
+}
+
+export function openCodeMatches(resource: string, value: string): boolean {
+  if (resource.endsWith(" *") && value === resource.slice(0, -2)) {
+    return true;
+  }
+  return globMatch(resource, value, { trailingBare: false });
+}
+
+export function openCodeDecision(
+  rules: OpenCodePermissionRule[],
+  action: string,
+  resource: string,
+): "allow" | "ask" | "deny" | undefined {
+  let decision: "allow" | "ask" | "deny" | undefined;
+  for (const rule of rules) {
+    if ((rule.action === action || rule.action === "*") && openCodeMatches(rule.resource, resource)) {
+      decision = rule.effect;
+    }
+  }
+  return decision;
+}
+
+export function classifyRule(rule: PermissionRule, target: "opencode" | "codex" | "cursor"): EnforcementResult {
+  if (target === "opencode") {
+    return classifyOpenCode(rule);
+  }
+  if (target === "codex") {
+    return classifyCodex(rule);
+  }
+  return {
+    rule: rule.raw,
+    effect: rule.effect,
+    target,
+    status: "UNENFORCED",
+    unblocked: sampleCommands(rule),
+    note: "Cursor CLI permissions are written to .cursor/cli.json when the rule uses a supported token; otherwise the rule stays guidance.",
+  };
+}
+
+export function mapOpenCodeRule(rule: PermissionRule): OpenCodePermissionRule {
+  return {
+    action: openCodeAction(rule.tool),
+    resource: openCodeResource(rule),
+    effect: rule.effect,
+  };
+}
+
+export function orderOpenCodePermissions(
+  existing: OpenCodePermissionRule[],
+  generated: OpenCodePermissionRule[],
+): OpenCodePermissionRule[] {
+  const existingDenies = existing.filter((rule) => rule.effect === "deny");
+  const existingRest = existing.filter((rule) => rule.effect !== "deny");
+  const generatedAllows = generated.filter((rule) => rule.effect === "allow");
+  const generatedAsks = generated.filter((rule) => rule.effect === "ask");
+  const generatedDenies = generated.filter((rule) => rule.effect === "deny");
+  return dedupeRules([...existingRest, ...generatedAllows, ...generatedAsks, ...existingDenies, ...generatedDenies]);
+}
+
+export function codexPartialPrefix(rule: PermissionRule): string[] | undefined {
+  if (rule.tool !== "Bash" || !rule.pattern || !rule.pattern.endsWith("*") || rule.pattern.endsWith(" *") || rule.pattern.endsWith(":*")) {
+    return undefined;
+  }
+  const stem = rule.pattern.slice(0, -1).trim();
+  if (!stem || stem.includes("*")) {
+    return undefined;
+  }
+  const tokens = stem.split(/\s+/).filter(Boolean);
+  return tokens.length > 0 ? tokens : undefined;
+}
+
+export function codexPrefixFor(rule: PermissionRule): string[] | undefined {
+  if (rule.tool !== "Bash" || !rule.pattern || rule.pattern === "*") {
+    return undefined;
+  }
+  const normalized = rule.pattern.endsWith(":*") ? `${rule.pattern.slice(0, -2)} *` : rule.pattern;
+  if (!normalized.endsWith(" *") && normalized.includes("*")) {
+    return undefined;
+  }
+  const prefix = normalized.endsWith(" *") ? normalized.slice(0, -2) : normalized;
+  if (!prefix || prefix.includes("*") || prefix.includes("?")) {
+    return undefined;
+  }
+  return prefix.split(/\s+/).filter(Boolean);
+}
+
+export function summarizeEnforcement(results: EnforcementResult[]): string {
+  if (results.length === 0) {
+    return "Permission enforcement: no permission rules.\n";
+  }
+  const lines = ["Permission enforcement:"];
+  for (const result of results) {
+    const extra = result.unblocked.length > 0 ? ` Unblocked examples: ${result.unblocked.join("; ")}.` : "";
+    lines.push(`  [${result.status}] ${result.target} ${result.effect} ${result.rule}: ${result.note}${extra}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+export function enforcementFindings(results: EnforcementResult[]): Array<{
+  id: string;
+  severity: "warning";
+  path: string;
+  message: string;
+}> {
+  return results
+    .filter((result) => result.effect === "deny" && result.status !== "ENFORCED")
+    .map((result) => ({
+      id: "permission-enforcement",
+      severity: "warning" as const,
+      path: result.target,
+      message: `${result.status} deny rule ${result.rule} on ${result.target}. ${result.note}${
+        result.unblocked.length > 0 ? ` Unblocked examples: ${result.unblocked.join("; ")}.` : ""
+      }`,
+    }));
+}
+
+function classifyOpenCode(rule: PermissionRule): EnforcementResult {
+  const mapped = mapOpenCodeRule(rule);
+  const samples = sampleCommands(rule);
+  const mismatches = samples.filter((sample) => {
+    const claude = ruleMatchesSample(rule, sample);
+    const openCode = openCodeDecision([mapped], mapped.action, sample) === rule.effect;
+    return claude !== openCode;
+  });
+  if (mismatches.length === 0) {
+    return {
+      rule: rule.raw,
+      effect: rule.effect,
+      target: "opencode",
+      status: "ENFORCED",
+      unblocked: [],
+      note: "OpenCode last-match-wins rule covers the Claude matcher for the sampled commands.",
+    };
+  }
+  return {
+    rule: rule.raw,
+    effect: rule.effect,
+    target: "opencode",
+    status: "PARTIAL",
+    unblocked: mismatches,
+    note: "OpenCode matching differs from the Claude rule for some commands.",
+  };
+}
+
+function classifyCodex(rule: PermissionRule): EnforcementResult {
+  if (rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") {
+    if (!rule.pattern) {
+      return unenforced(rule, "codex", "Codex filesystem profiles need a path.");
+    }
+    if (rule.tool !== "Read") {
+      return {
+        rule: rule.raw,
+        effect: rule.effect,
+        target: "codex",
+        status: "PARTIAL",
+        unblocked: [],
+        note: "Codex filesystem deny blocks both reads and writes for this path.",
+      };
+    }
+    return {
+      rule: rule.raw,
+      effect: rule.effect,
+      target: "codex",
+      status: "ENFORCED",
+      unblocked: [],
+      note: "Mapped to a Codex filesystem deny.",
+    };
+  }
+  const prefix = codexPrefixFor(rule) ?? codexPartialPrefix(rule);
+  if (!prefix) {
+    return unenforced(rule, "codex", "Codex execpolicy matches ordered literal prefixes and cannot express this rule.");
+  }
+  const samples = sampleCommands(rule);
+  const unblocked = samples.filter((sample) => ruleMatchesSample(rule, sample) && !codexPrefixMatches(prefix, tokenize(sample)));
+  const broader = samples.filter((sample) => !ruleMatchesSample(rule, sample) && codexPrefixMatches(prefix, tokenize(sample)));
+  if (unblocked.length === 0 && broader.length === 0) {
+    return {
+      rule: rule.raw,
+      effect: rule.effect,
+      target: "codex",
+      status: "ENFORCED",
+      unblocked: [],
+      note: `Codex prefix ${JSON.stringify(prefix)} matches the Claude rule for the sampled commands.`,
+    };
+  }
+  return {
+    rule: rule.raw,
+    effect: rule.effect,
+    target: "codex",
+    status: "PARTIAL",
+    unblocked,
+    note: "Codex prefix matching is narrower or broader than the Claude rule.",
+  };
+}
+
+function unenforced(rule: PermissionRule, target: EnforcementResult["target"], note: string): EnforcementResult {
+  return { rule: rule.raw, effect: rule.effect, target, status: "UNENFORCED", unblocked: sampleCommands(rule), note };
+}
+
+function ruleMatchesSample(rule: PermissionRule, sample: string): boolean {
+  if (rule.tool === "Bash") {
+    return claudeBashMatches(rule.pattern, sample);
+  }
+  if (!rule.pattern) {
+    return true;
+  }
+  return globMatch(rule.pattern.replace(/^\.\//, ""), sample.replace(/^\.\//, ""), { trailingBare: false });
+}
+
+function sampleCommands(rule: PermissionRule): string[] {
+  if (rule.tool !== "Bash") {
+    return rule.pattern ? [rule.pattern.replace(/^\.\//, ""), "nested/.env", "/etc/shadow"] : ["sample"];
+  }
+  const base = (rule.pattern ?? "*").replace(/:\*$/, "").replace(/\*$/, "").trim() || "command";
+  return [
+    base,
+    `${base} extra`,
+    `${base}-suffix`,
+    `${base}d`,
+    "git push origin main --force",
+    "curl https://example.com",
+    "rmdir",
+    "unrelated",
+  ];
+}
+
+function openCodeAction(tool: string): string {
+  if (tool === "Bash") return "shell";
+  if (tool === "Edit" || tool === "Write") return "edit";
+  if (tool === "Task" || tool === "Agent") return "subagent";
+  return tool.toLowerCase();
+}
+
+function openCodeResource(rule: PermissionRule): string {
+  if (!rule.pattern) {
+    return "*";
+  }
+  return rule.pattern.endsWith(":*") ? `${rule.pattern.slice(0, -2)} *` : rule.pattern.replace(/^\.\//, "");
+}
+
+function globMatch(pattern: string, value: string, options: { trailingBare: boolean }): boolean {
+  if (options.trailingBare && pattern.endsWith(" *") && value === pattern.slice(0, -2)) {
+    return true;
+  }
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${escaped}$`).test(value);
+}
+
+function countStars(pattern: string): number {
+  return [...pattern].filter((char) => char === "*").length;
+}
+
+function tokenize(command: string): string[] {
+  return command.split(/\s+/).filter(Boolean);
+}
+
+function dedupeRules(rules: OpenCodePermissionRule[]): OpenCodePermissionRule[] {
+  const seen = new Set<string>();
+  const result: OpenCodePermissionRule[] = [];
+  for (const rule of rules) {
+    const key = JSON.stringify(rule);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(rule);
+  }
+  return result;
+}
+
+export function codexRulesBlock(rulesText: string, command: string): boolean {
+  const tokens = tokenize(command);
+  return parseCodexPrefixRules(rulesText).some(
+    (rule) => rule.decision === "forbidden" && codexPrefixMatches(rule.pattern, tokens),
+  );
+}

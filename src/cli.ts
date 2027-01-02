@@ -19,6 +19,7 @@ import { startWatch, watchHarness } from "./engine/watch.js";
 import { syncWorktrees } from "./engine/worktree.js";
 import { verifyProject } from "./engine/verify.js";
 import { isDirectory } from "./fsutil.js";
+import { summarizeEnforcement } from "./permissions/enforce.js";
 import { resolveWorkspace } from "./engine/workspace.js";
 import { readSchemaText, writeSchema } from "./schema.js";
 import { formatDiffs, formatFindings, formatPlan, formatScan, jsonDump } from "./report.js";
@@ -189,6 +190,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--yes", "apply without prompting")
     .option("--rewrite-tools", "rewrite harness-specific tool names in generated target files")
     .option("--force", "overwrite generated files that were edited after the last write")
+    .option("--strict", "exit 3 when any deny rule is PARTIAL or UNENFORCED")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       if (!flags.dryRun && !flags.yes) {
@@ -236,6 +238,20 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write(formatFindings(plan.findings));
       }
       writeRewriteWarnings(plan, Boolean(flags.rewriteTools), Boolean(flags.json));
+      if (!flags.json) {
+        process.stdout.write(summarizeEnforcement((plan.enforcement ?? []).map((item) => ({
+          rule: item.rule,
+          effect: "deny",
+          target: item.target as "opencode",
+          status: item.status as "ENFORCED",
+          unblocked: item.unblocked,
+          note: item.note,
+        }))));
+      }
+      if (flags.strict && (plan.enforcement ?? []).some((item) => item.status !== "ENFORCED" && item.rule)) {
+        const denies = (plan.enforcement ?? []).filter((item) => item.status !== "ENFORCED");
+        if (denies.length > 0) process.exitCode = 3;
+      }
     });
 
   program
@@ -692,6 +708,9 @@ async function planFromFlags(targetPath: string, flags: SharedFlags) {
   await assertProjectDirectory(scanRoot);
   const scan = await scanProject(scanRoot, scope, workspace.homeDir, parseFrom(flags.from));
   refuseMalformedSources(scan.findings);
+  if (scan.ir.artifacts.length === 0 && scan.ir.instructions.length === 0) {
+    throw new Error(`No source rig found in ${path.resolve(scanRoot)}.`);
+  }
   let plan = await planMigration(scan, planOptions(flags));
   if (workspace.global || scope === "global") {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
@@ -837,6 +856,7 @@ function summarizePlan(plan: Awaited<ReturnType<typeof planMigration>>) {
       reason: file.reason,
     })),
     findings: plan.findings,
+    enforcement: plan.enforcement,
     opencodeVersion: plan.opencodeVersion,
     sources: plan.sources,
     skippedSourceFiles: plan.skippedSourceFiles,

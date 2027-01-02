@@ -9,6 +9,15 @@ import { emitAmp } from "../emitters/amp.js";
 import { emitGoose } from "../emitters/goose.js";
 import { emitLiteLLM } from "../emitters/litellm.js";
 import { mergeJsonSettingsFileDetailed, normalizeOpenCodeConfig } from "../emitters/json-settings.js";
+import {
+  classifyRule,
+  enforcementFindings,
+  orderOpenCodePermissions,
+  permissionRules,
+  type OpenCodePermissionRule,
+} from "../permissions/enforce.js";
+import { pathExists } from "../fsutil.js";
+import { mergeManagedOpenCode } from "./managed-state.js";
 import { mapClaudePermissionToCodex } from "../codex-rules.js";
 import { emitOpenCode } from "../emitters/opencode.js";
 import { emitWindsurf } from "../emitters/windsurf.js";
@@ -146,6 +155,12 @@ export async function planMigration(
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
   findings.push(...targetFidelityFindings(scan, targets, plannedFiles));
+  const enforcement = permissionRules(scan.ir.permissions).flatMap((rule) =>
+    targets
+      .filter((target): target is "opencode" | "codex" | "cursor" => target === "opencode" || target === "codex" || target === "cursor")
+      .map((target) => classifyRule(rule, target)),
+  );
+  findings.push(...enforcementFindings(enforcement));
   for (const warning of mergeWarnings) {
     findings.push({
       id: "config-merge-kept-existing",
@@ -176,6 +191,13 @@ export async function planMigration(
     opencodeVersion: detection.version,
     sources: scan.sources,
     ...(guarded.skipped.length > 0 ? { skippedSourceFiles: guarded.skipped } : {}),
+    enforcement: enforcement.map((item) => ({
+      rule: item.rule,
+      target: item.target,
+      status: item.status,
+      note: item.note,
+      unblocked: item.unblocked,
+    })),
     protectedPaths: scan.ir.protectedPaths ?? collectSourcePaths(scan.ir),
     ...(detection.note ? { opencodeVersionNote: detection.note } : {}),
   };
@@ -210,6 +232,10 @@ async function guardSourceOverwrites(
 
 const mergeWarnings: string[] = [];
 
+function isOpenCodeRule(value: unknown): value is OpenCodePermissionRule {
+  return Boolean(value) && typeof value === "object" && typeof (value as OpenCodePermissionRule).action === "string";
+}
+
 async function mergeExistingJsonConfigs(files: PlannedFile[]): Promise<PlannedFile[]> {
   const merged: PlannedFile[] = [];
   mergeWarnings.length = 0;
@@ -223,13 +249,24 @@ async function mergeExistingJsonConfigs(files: PlannedFile[]): Promise<PlannedFi
       continue;
     }
     const generated = JSON.parse(file.content) as Record<string, unknown>;
-    const mergedFile = await mergeJsonSettingsFileDetailed(file.absolutePath, generated);
+    const jsoncPath = file.absolutePath.replace(/opencode\.json$/, "opencode.jsonc");
+    if (path.basename(file.path) === "opencode.json" && !(await pathExists(file.absolutePath)) && (await pathExists(jsoncPath))) {
+      throw new Error(`Found existing ${jsoncPath}. rigswap writes opencode.json and will not ignore opencode.jsonc. Move or merge that file first.`);
+    }
+    const mergedFile = await mergeManagedOpenCode(file.absolutePath, generated);
     mergeWarnings.push(...mergedFile.warnings);
     let content = mergedFile.content;
     if (path.basename(file.path) === "opencode.json") {
       const parsed = JSON.parse(content) as Record<string, unknown>;
       const version = file.reason.includes("v1") ? "v1" : "v2";
-      content = `${JSON.stringify(normalizeOpenCodeConfig(parsed, version), null, 2)}\n`;
+      const normalized = normalizeOpenCodeConfig(parsed, version);
+      if (version === "v2" && Array.isArray(normalized.permissions)) {
+        normalized.permissions = orderOpenCodePermissions(
+          [],
+          (normalized.permissions as OpenCodePermissionRule[]).filter(isOpenCodeRule),
+        );
+      }
+      content = `${JSON.stringify(normalized, null, 2)}\n`;
     }
     merged.push({ ...file, content });
   }

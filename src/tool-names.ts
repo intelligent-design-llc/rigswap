@@ -624,6 +624,13 @@ function naturalEdit(
 
   if (backticked) {
     const phrase = useEquivalent && hit.rewrite.equivalent ? hit.rewrite.equivalent : forms.noun;
+    const before = lineBefore.slice(0, -1);
+    if (/\buse\s+$/i.test(before) && /^to ask\b/i.test(after.slice(1))) {
+      return { start: hit.index - 1, end: hit.index + hit.length + 1, replacement: "the user" };
+    }
+    if (/\bthe\s+$/i.test(before) && /^\s+tool\b/i.test(after.slice(1))) {
+      return { start: lineStart + before.toLowerCase().lastIndexOf("the"), end: hit.index + hit.length + 1, replacement: phrase };
+    }
     return {
       start: hit.index - 1,
       end: hit.index + hit.length + 1,
