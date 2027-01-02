@@ -5,6 +5,7 @@ import {
   readTextIfExists,
   removeEmptyDir,
   removeIfExists,
+  sha256,
   writeText,
 } from "../fsutil.js";
 import { MANIFEST_FILENAME } from "../harness/manifest.js";
@@ -24,7 +25,7 @@ export interface RollbackAllResult {
   prunedState: boolean;
 }
 
-export async function rollbackMigration(root: string, backupId?: string, homeDir?: string): Promise<RollbackResult> {
+export async function rollbackMigration(root: string, backupId?: string, homeDir?: string, force = false): Promise<RollbackResult> {
   const resolved = path.resolve(root);
   const id = backupId ?? (await latestBackupId(resolved));
   if (!id) {
@@ -39,6 +40,22 @@ export async function rollbackMigration(root: string, backupId?: string, homeDir
   const resolvedHome = homeDir ?? manifest.homeDir;
   const restored: string[] = [];
   const removed: string[] = [];
+  const drifted: string[] = [];
+  for (const file of manifest.files) {
+    if (!file.generatedHash) {
+      continue;
+    }
+    const target = resolveRollbackTarget(resolved, file.path, resolvedHome);
+    const current = await readTextIfExists(target);
+    if (current !== undefined && sha256(current) !== file.generatedHash) {
+      drifted.push(file.path);
+    }
+  }
+  if (drifted.length > 0 && !force) {
+    throw new Error(
+      `Refusing rollback because generated files were edited after migration: ${drifted.join(", ")}. Re-run with --force to discard those edits. The backup was kept.`,
+    );
+  }
 
   for (const file of [...manifest.files].reverse()) {
     const target = resolveRollbackTarget(resolved, file.path, resolvedHome);
@@ -81,12 +98,12 @@ export async function rollbackMigration(root: string, backupId?: string, homeDir
 
 export async function rollbackAll(
   root: string,
-  options: { removeManifest?: boolean; manifestPath?: string; homeDir?: string } = {},
+  options: { removeManifest?: boolean; manifestPath?: string; homeDir?: string; force?: boolean } = {},
 ): Promise<RollbackAllResult> {
   const resolved = path.resolve(root);
   const backups: RollbackResult[] = [];
   while (await latestBackupId(resolved)) {
-    backups.push(await rollbackMigration(resolved, undefined, options.homeDir));
+    backups.push(await rollbackMigration(resolved, undefined, options.homeDir, Boolean(options.force)));
   }
   if (backups.length === 0 && !options.removeManifest) {
     throw new Error("No rigswap backups found in .rigswap/backups/.");

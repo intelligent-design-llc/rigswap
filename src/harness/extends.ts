@@ -4,6 +4,7 @@ import { parse as parseYaml } from "yaml";
 import { ensureDir, pathExists, readTextIfExists, writeText } from "../fsutil.js";
 import {
   assertPathInsideRoot,
+  assertRealPathInsideRoot,
   assertSafeNpmPackageName,
   assertSafeNpmSubpath,
 } from "../pathsafety.js";
@@ -119,6 +120,7 @@ async function loadParent(
 ): Promise<LoadedPack> {
   const resolved = resolveExtendsRef(ref.source, fromId, options.root);
   if (resolved.kind === "file") {
+    await assertRealPathInsideRoot(options.root, resolved.location, `extends path ${ref.source}`);
     const text = await readTextIfExists(resolved.location);
     if (text === undefined) {
       throw new Error(`extends parent not found: ${ref.source} (${resolved.location})`);
@@ -128,6 +130,7 @@ async function loadParent(
   }
 
   if (resolved.kind === "npm-file") {
+    await assertRealPathInsideRoot(options.root, resolved.location, `extends path ${ref.source}`);
     const text = await readTextIfExists(resolved.location);
     if (text !== undefined) {
       assertIntegrity(text, ref, resolved.location);

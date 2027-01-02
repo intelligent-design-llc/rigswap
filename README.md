@@ -8,7 +8,7 @@ Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/M
 
 ## Quickstart
 
-![rigswap v0.8.2 demo](docs/rigswap-demo.gif)
+![rigswap v0.8.3 demo](docs/rigswap-demo.gif)
 
 ```bash
 npx rigswap demo
@@ -50,7 +50,7 @@ npx rigswap rollback --all --yes
 | `rigswap diff [path]` | Unified diff of planned changes. `--from`, `--opencode-version`, `--rewrite-tools`, `--scope`, `--global`, `--home`, `--json` |
 | `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--global`, `--home`, `--opencode-version`, `--rewrite-tools`, `--json` |
 | `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks emitted files for plaintext secrets and leftover harness tool names (including OpenCode and Codex skills/commands), validates Cursor / Aider / Windsurf MCP configs, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH. `--json`, `--global`, `--home` |
-| `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. `--yes` / `-y` are accepted, `--path`, `--global`, `--home`, `--all`, `--remove-manifest`, `--json` |
+| `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. Refuses if generated files were edited after migration unless `--force` is passed. `--yes` / `-y` are accepted, `--path`, `--global`, `--home`, `--all`, `--remove-manifest`, `--json` |
 | `rigswap init [path]` | Scan existing rigs (`--from auto` by default) and write canonical `rigswap.yaml`. `--yes`, `--force`, `--backend`, `--preset`, `--target` / `--targets`, `--global`, `--home`, `--json` |
 | `rigswap sync [path]` | Regenerate enabled targets from `rigswap.yaml`, snapshot overwritten files, and record SHA-256 checksums in `.rigswap/state.json`. `--dry-run` / `--plan`, `--yes`, `--worktrees`, `--rewrite-tools`, `--global`, `--home`, `--json` |
 | `rigswap drift [path]` | Compare managed files with `.rigswap/state.json` and `rigswap.yaml`. Reports `in-sync`, `modified`, `missing`, or `stale`. `--json`, `--global`, `--home`. Exits `1` on drift. |
@@ -113,7 +113,7 @@ npx rigswap migrate --global --yes
 Use the composite GitHub Action:
 
 ```yaml
-- uses: intelligent-design-llc/rigswap@v0.8.2
+- uses: intelligent-design-llc/rigswap@v0.8.3
   with:
     working-directory: .
     verify: "true"

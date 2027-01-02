@@ -105,7 +105,7 @@ describe("v0.5.0 init sync drift rollback", () => {
     const verified = await verifyProject(root);
     expect(verified.findings.some((finding) => finding.id === "invalid-generated-file")).toBe(false);
 
-    const rolled = await rollbackMigration(root);
+    const rolled = await rollbackMigration(root, undefined, undefined, true);
     expect(rolled.removed.length + rolled.restored.length).toBeGreaterThan(0);
     await expect(readFile(path.join(root, "opencode.json"), "utf8")).rejects.toThrow();
     expect(await readFile(path.join(root, "CLAUDE.md"), "utf8")).toContain("Demo app");

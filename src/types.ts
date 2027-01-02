@@ -287,6 +287,7 @@ export interface BackupFileRecord {
   path: string;
   existed: boolean;
   backupPath?: string;
+  generatedHash?: string;
 }
 
 export interface RunManifest {

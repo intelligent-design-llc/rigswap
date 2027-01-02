@@ -18,6 +18,7 @@ import {
   relativePosix,
   SKIP_DIR_NAMES,
 } from "../fsutil.js";
+import { pushParseFinding } from "./shared.js";
 import { detectTier } from "../mappers.js";
 import { parseClaudeToolList } from "../tools.js";
 import type {
@@ -285,7 +286,14 @@ async function collectSettings(
   let parsed: unknown;
   try {
     parsed = await readJsonIfExists(filePath);
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    pushParseFinding(ir, {
+      id: "invalid-json",
+      severity: "error",
+      path: filePath,
+      message: `Settings file is not valid JSON: ${message}`,
+    });
     return;
   }
   if (!parsed || typeof parsed !== "object") {
@@ -337,7 +345,14 @@ async function collectMcpFile(
   let parsed: unknown;
   try {
     parsed = await readJsonIfExists(filePath);
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    pushParseFinding(ir, {
+      id: "invalid-json",
+      severity: "error",
+      path: filePath,
+      message: `MCP config is not valid JSON: ${message}`,
+    });
     return;
   }
   if (!parsed || typeof parsed !== "object") {
@@ -368,7 +383,14 @@ async function collectClaudeJsonMcps(
   let parsed: unknown;
   try {
     parsed = await readJsonIfExists(filePath);
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    pushParseFinding(ir, {
+      id: "invalid-json",
+      severity: "error",
+      path: filePath,
+      message: `Claude config is not valid JSON: ${message}`,
+    });
     return;
   }
   if (!parsed || typeof parsed !== "object") {

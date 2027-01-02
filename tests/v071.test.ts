@@ -322,9 +322,9 @@ describe("v0.7.1 remote extends hardening", () => {
 });
 
 describe("v0.7.1 hygiene", () => {
-  it("pins the GitHub Action to 0.8.2 and keeps args out of expression interpolation", async () => {
+  it("pins the GitHub Action to 0.8.3 and keeps args out of expression interpolation", async () => {
     const action = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
-    expect(action).toContain('default: "0.8.2"');
+    expect(action).toContain('default: "0.8.3"');
     expect(action).toContain('npx --yes "rigswap@${RIGSWAP_VERSION}"');
     expect(action).toContain("RIGSWAP_ARGS: ${{ inputs.args }}");
     expect(action).not.toContain("rigswap drift ${{ inputs.args }}");

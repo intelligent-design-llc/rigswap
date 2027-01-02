@@ -1,6 +1,6 @@
 {
   "name": "rigswap",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Unify Claude Code, Codex CLI, Cursor, Windsurf, Copilot, Cline, Continue, Goose, Zed, and Amp setups into a portable agent harness with local model routing.",
   "type": "module",
   "license": "MIT",

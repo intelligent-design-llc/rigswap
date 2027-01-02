@@ -1,7 +1,7 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.8.2  
+**Status:** v0.8.3  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
@@ -133,6 +133,8 @@ v0.8.0 adds harness-specific tool-name lint, opt-in `--rewrite-tools`, and `CLAU
 v0.8.1 skips writes when a target resolves to a source through a symlink, hard link, or case-insensitive path; naturalizes tool-name rewrites; prints migrate dry-run diffs; groups verify findings; and documents commands in `AGENTS.md`.
 
 v0.8.2 makes migrate report skipped linked sources, polishes tool-name rewrites, emits Codex `.agents/skills`, checks generated skill Markdown in verify, reports the 1 MB extends cap after chunked aborts, returns exit `0` for `--help` / `--version`, and writes `--global` / `--scope global|all` migrate output under the home directory instead of a literal `~/` folder.
+
+v0.8.3 maps Codex deny rules and subagents, merges existing OpenCode config, refuses rollback over later edits without `--force`, writes `--scope all` global Codex/OpenCode files, realpath-checks symlink containment, and reports malformed MCP JSON.
 
 ---
 

@@ -22,6 +22,7 @@ import {
 } from "../mcp.js";
 import { assertSafeEmittedName, assertSafeRelativeAssetPath } from "../pathsafety.js";
 import { hookPluginHasPartialEvents, renderClaudeHooksPlugin } from "./hooks-plugin.js";
+import { mergeJsonSettingsFile } from "./json-settings.js";
 
 export interface OpenCodeEmission {
   files: PlannedFile[];
@@ -36,8 +37,41 @@ export async function emitOpenCode(
   const files: PlannedFile[] = [];
   const items: PlanItem[] = [];
 
-  const config = buildOpenCodeConfig(ir, backend, version);
-  files.push(file(ir.root, "opencode.json", `${JSON.stringify(config, null, 2)}\n`, "partial", ".mcp.json + settings", `OpenCode ${version} project config`));
+  const projectIr =
+    ir.scope === "all" ? { ...ir, mcpServers: ir.mcpServers.filter((server) => server.source.scope !== "global") } : ir;
+  const config = buildOpenCodeConfig(projectIr, backend, version);
+  const projectConfigPath = path.join(ir.root, "opencode.json");
+  files.push(
+    file(
+      ir.root,
+      "opencode.json",
+      await mergeJsonSettingsFile(projectConfigPath, config),
+      "partial",
+      ".mcp.json + settings",
+      `OpenCode ${version} project config`,
+    ),
+  );
+  const globalServers = ir.scope === "all" ? ir.mcpServers.filter((server) => server.source.scope === "global") : [];
+  if (ir.scope === "all" && (globalServers.length > 0 || ir.instructions.some((doc) => doc.source.scope === "global"))) {
+    const globalConfig = buildOpenCodeConfig({ ...ir, mcpServers: globalServers, permissions: { allow: [], ask: [], deny: [] } }, backend, version);
+    const globalPath = path.join(ir.homeDir, ".config", "opencode", "opencode.json");
+    files.push({
+      path: "~/.config/opencode/opencode.json",
+      absolutePath: globalPath,
+      content: await mergeJsonSettingsFile(globalPath, globalConfig),
+      encoding: "utf8",
+      fidelity: "partial",
+      source: "~/.claude.json",
+      target: "opencode",
+      reason: "OpenCode user-level MCP and model config",
+    });
+    items.push({
+      source: "~/.claude.json",
+      destination: "~/.config/opencode/opencode.json",
+      fidelity: "partial",
+      notes: "Global MCP and model routing go to ~/.config/opencode/opencode.json.",
+    });
+  }
   items.push({
     source: ".mcp.json / .claude/settings.json",
     destination: "opencode.json",
@@ -53,7 +87,8 @@ export async function emitOpenCode(
     const model = rewriteModelRef(command.model);
     if (model) frontmatter.model = model;
     const rewrittenBody = rewriteClaudeRulePaths(command.body);
-    const commandFidelity = command.frontmatterError || rewrittenBody !== command.body ? "partial" : "exact";
+    const bangCommand = /!`[^`]+`/.test(command.body);
+    const commandFidelity = command.frontmatterError || rewrittenBody !== command.body || bangCommand ? "partial" : "exact";
     files.push(
       plannedAsset(ir, dest, stringifyFrontmatter(frontmatter, rewrittenBody), commandFidelity, command.source.path, "Slash command"),
     );
@@ -62,9 +97,11 @@ export async function emitOpenCode(
       destination: dest.path,
       fidelity: commandFidelity,
       notes:
-        rewrittenBody !== command.body
-          ? "Command body rewritten from `.claude/rules/` paths to AGENTS.md."
-          : "Command body and $ARGUMENTS preserved.",
+        bangCommand
+          ? "Claude inline dynamic shell syntax (!`cmd`) is not portable and needs a manual rewrite."
+          : rewrittenBody !== command.body
+            ? "Command body rewritten from `.claude/rules/` paths to AGENTS.md."
+            : "Command body and $ARGUMENTS preserved.",
     });
   }
 

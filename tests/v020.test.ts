@@ -411,7 +411,9 @@ describe("v0.2.0 P1 conversion gaps", () => {
     expect(plan.findings.some((finding) => finding.id === "unconverted-plugins")).toBe(true);
     const opencode = plan.files.find((file) => file.path === "opencode.json")?.content ?? "";
     expect(opencode).toContain("projectdb");
-    expect(opencode).toContain("globaldocs");
+    expect(opencode).not.toContain("globaldocs");
+    const globalOpenCode = plan.files.find((file) => file.path === "~/.config/opencode/opencode.json")?.content ?? "";
+    expect(globalOpenCode).toContain("globaldocs");
   });
 
   it("rewrites duplicate AGENTS.md command references and cleans rollback manifest", async () => {
