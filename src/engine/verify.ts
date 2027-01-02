@@ -154,8 +154,19 @@ async function verifyGeneratedToolNames(
 ): Promise<LintFinding[]> {
   const findings: LintFinding[] = [];
   const candidates = ["AGENTS.md", "CONVENTIONS.md", ".goosehints", ".rules"];
+  const generatedMarkdown: string[] = [];
   for (const relative of candidates) {
-    if (managed && !managed.has(relative)) {
+    generatedMarkdown.push(relative);
+  }
+  for (const dir of [".opencode", ".agents", ".cursor", ".windsurf", ".clinerules", ".continue", ".codex"]) {
+    for (const file of await listFilesRecursive(path.join(root, dir))) {
+      if (file.endsWith(".md") || file.endsWith(".mdc")) {
+        generatedMarkdown.push(path.relative(root, file).split(path.sep).join("/"));
+      }
+    }
+  }
+  for (const relative of [...new Set(generatedMarkdown)]) {
+    if (managed && !managed.has(relative) && !relative.startsWith(".opencode/") && !relative.startsWith(".agents/")) {
       continue;
     }
     const filePath = path.join(root, relative);

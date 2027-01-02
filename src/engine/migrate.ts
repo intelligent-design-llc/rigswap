@@ -19,6 +19,7 @@ export interface MigrateResult {
   written: string[];
   unchanged: string[];
   dryRun: boolean;
+  skippedSourceFiles?: string[];
 }
 
 export async function migratePlan(
@@ -28,16 +29,23 @@ export async function migratePlan(
   assertPlanContained(plan);
   const diffs = await diffPlan(plan);
   const changing = diffs.filter((diff) => diff.status !== "unchanged");
+  const skipped = plan.skippedSourceFiles ?? [];
   if (options.dryRun) {
     return {
       written: changing.map((diff) => diff.path),
       unchanged: diffs.filter((diff) => diff.status === "unchanged").map((diff) => diff.path),
       dryRun: true,
+      ...(skipped.length > 0 ? { skippedSourceFiles: skipped } : {}),
     };
   }
 
   if (changing.length === 0) {
-    return { written: [], unchanged: diffs.map((diff) => diff.path), dryRun: false };
+    return {
+      written: [],
+      unchanged: diffs.map((diff) => diff.path),
+      dryRun: false,
+      ...(skipped.length > 0 ? { skippedSourceFiles: skipped } : {}),
+    };
   }
 
   const backupId = await allocateBackupId(plan.root);
@@ -94,6 +102,7 @@ export async function migratePlan(
     written,
     unchanged: diffs.filter((diff) => diff.status === "unchanged").map((diff) => diff.path),
     dryRun: false,
+    ...(skipped.length > 0 ? { skippedSourceFiles: skipped } : {}),
   };
 }
 

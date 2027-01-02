@@ -527,20 +527,54 @@ function naturalEdit(
   if (!hit.rewrite) {
     return undefined;
   }
-  const useEquivalent = Boolean(hit.rewrite.equivalent) && hit.target !== "agents-md";
-  if (useEquivalent && hit.rewrite.equivalent) {
-    return { start: hit.index, end: hit.index + hit.length, replacement: hit.rewrite.equivalent };
-  }
 
-  const forms = phraseForms(hit.rewrite.neutral);
   const before = text.slice(0, hit.index);
   const lineStart = before.lastIndexOf("\n") + 1;
   const lineBefore = before.slice(lineStart);
   const after = text.slice(hit.index + hit.length);
   const backticked = lineBefore.endsWith("`") && after.startsWith("`");
+  const callMatch = after.match(/^\([^)]*\)/);
+  const toolWord = after.match(/^\s+tools?\b/i);
+  const useEquivalent = Boolean(hit.rewrite.equivalent) && hit.target !== "agents-md";
+  const forms = phraseForms(hit.rewrite.neutral);
+  const toolPhrase = useEquivalent && hit.rewrite.equivalent ? `the \`${hit.rewrite.equivalent}\` tool` : undefined;
+
+  if (callMatch) {
+    const args = callMatch[0];
+    if (toolPhrase) {
+      return {
+        start: hit.index,
+        end: hit.index + hit.length + args.length,
+        replacement: `${toolPhrase} ${args}`,
+      };
+    }
+    if (/subagent/i.test(forms.neutral)) {
+      return {
+        start: hit.index,
+        end: hit.index + hit.length + args.length,
+        replacement: `a subagent ${args}`,
+      };
+    }
+    return undefined;
+  }
 
   const verbMatch = lineBefore.match(/\b(use|call|invoke|run)\s+(?:the\s+)?$/i);
   if (verbMatch && verbMatch.index !== undefined) {
+    const end = hit.index + hit.length + (toolWord ? toolWord[0].length : 0);
+    if (toolPhrase) {
+      return {
+        start: lineStart + verbMatch.index,
+        end,
+        replacement: `${capitalize(verbMatch[1] ?? "Use")} ${toolPhrase}`,
+      };
+    }
+    if (toolWord && /subagent/i.test(forms.neutral)) {
+      return {
+        start: lineStart + verbMatch.index,
+        end,
+        replacement: `${capitalize(verbMatch[1] ?? "Use")} a subagent`,
+      };
+    }
     return {
       start: lineStart + verbMatch.index,
       end: hit.index + hit.length,
@@ -550,6 +584,21 @@ function naturalEdit(
 
   const prepMatch = lineBefore.match(/\b(with|via|using)\s+$/i);
   if (prepMatch && prepMatch.index !== undefined) {
+    if (/\bask(?:s|ed|ing)?\b/i.test(lineBefore) && /ask/i.test(forms.neutral)) {
+      const start = lineStart + prepMatch.index;
+      return {
+        start: start > 0 && text[start - 1] === " " ? start - 1 : start,
+        end: hit.index + hit.length,
+        replacement: "",
+      };
+    }
+    if (toolPhrase) {
+      return {
+        start: hit.index,
+        end: hit.index + hit.length,
+        replacement: toolPhrase,
+      };
+    }
     return {
       start: lineStart + prepMatch.index,
       end: hit.index + hit.length,
@@ -558,7 +607,15 @@ function naturalEdit(
   }
 
   if (backticked) {
-    return { start: hit.index, end: hit.index + hit.length, replacement: forms.noun };
+    return {
+      start: hit.index,
+      end: hit.index + hit.length,
+      replacement: useEquivalent && hit.rewrite.equivalent ? hit.rewrite.equivalent : forms.noun,
+    };
+  }
+
+  if (toolPhrase) {
+    return { start: hit.index, end: hit.index + hit.length, replacement: toolPhrase };
   }
 
   const sentenceStart = lineBefore.trim() === "" || /[.!?]\s+$/.test(lineBefore);
@@ -571,6 +628,10 @@ function naturalEdit(
   }
 
   return { start: hit.index, end: hit.index + hit.length, replacement: forms.neutral };
+}
+
+function capitalize(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
 }
 
 function phraseForms(neutral: string): { neutral: string; imperative: string; gerund: string; noun: string } {

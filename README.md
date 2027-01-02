@@ -8,7 +8,7 @@ Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/M
 
 ## Quickstart
 
-![rigswap v0.8.1 demo](docs/rigswap-demo.gif)
+![rigswap v0.8.2 demo](docs/rigswap-demo.gif)
 
 ```bash
 npx rigswap demo
@@ -49,7 +49,7 @@ npx rigswap rollback --all --yes
 | `rigswap plan [path]` | Deterministic file plan and unified diff. `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--rewrite-tools`, `--json` |
 | `rigswap diff [path]` | Unified diff of planned changes. `--from`, `--opencode-version`, `--rewrite-tools` |
 | `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--opencode-version`, `--rewrite-tools` |
-| `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks that emitted files contain no plaintext secrets, validates Cursor / Aider / Windsurf MCP configs, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH |
+| `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks emitted files for plaintext secrets and leftover harness tool names (including OpenCode and Codex skills/commands), validates Cursor / Aider / Windsurf MCP configs, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH |
 | `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. `--yes` / `-y`, `--path`, `--all`, `--remove-manifest` |
 | `rigswap init [path]` | Scan existing rigs (`--from auto` by default) and write canonical `rigswap.yaml`. `--yes`, `--force`, `--backend`, `--preset`, `--target` / `--targets` |
 | `rigswap sync [path]` | Regenerate enabled targets from `rigswap.yaml`, snapshot overwritten files, and record SHA-256 checksums in `.rigswap/state.json`. `--dry-run` / `--plan`, `--yes`, `--worktrees`, `--rewrite-tools` |
@@ -112,7 +112,7 @@ npx rigswap sync --global --yes
 Use the composite GitHub Action:
 
 ```yaml
-- uses: intelligent-design-llc/rigswap@v0.8.1
+- uses: intelligent-design-llc/rigswap@v0.8.2
   with:
     working-directory: .
     verify: "true"

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.2
+
+- Make `migrate` print the same skipped-source warning as `plan`, including `--json`, when a target is a symlink, hard link, or otherwise the same file as a source.
+- Rewrite tool names into grammatical phrasing, including OpenCode `` `question` `` / `` `todowrite` `` tool references, and warn when a rewrite is left unchanged.
+- Stop duplicating command headings in generated `AGENTS.md`.
+- Check generated OpenCode and Codex skill/command Markdown during `verify`.
+- Report the 1 MB `extends:` cap even when a chunked download aborts.
+- Emit Codex skills to `.agents/skills/`, matching current Codex CLI skill discovery.
+- Group repeated tool-name warnings, parse symlinked `CLAUDE.md` files, and return exit code 2 for unknown commands.
+
 ## 0.8.1
 
 - Treat symlink, hard-link, and case-insensitive path collisions as source-is-target: skip the write with a warning instead of writing through to `CLAUDE.md` or another source file. Rollback stays a no-op for skipped files.

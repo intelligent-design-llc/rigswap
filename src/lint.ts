@@ -347,23 +347,30 @@ async function toolNameFindingsForFile(
 }
 
 function toolNameFindings(filePath: string, text: string, targets: Array<TargetId | string>): LintFinding[] {
-  return findToolNameHits(text, targets).map((hit) => {
-    const rewriteHint = hit.rewrite
-      ? hit.rewrite.equivalent
-        ? `Safe rewrite for ${hit.target}: ${hit.rewrite.equivalent}.`
-        : `Safe rewrite for ${hit.target}: ${hit.rewrite.neutral}.`
-      : `No safe automatic rewrite for ${hit.target}; review the reference manually.`;
-    return {
-      id: "harness-tool-name",
-      severity: "warning" as const,
-      path: filePath,
-      line: hit.line,
-      tool: hit.tool,
-      target: hit.target,
-      message: `Line ${hit.line}: \`${hit.tool}\` is not a native tool on ${hit.target}.`,
-      hint: `${rewriteHint} Re-run plan/migrate with --rewrite-tools to preview a dry-run diff before writing target files.`,
-    };
-  });
+  const grouped = new Map<string, { line: number; tool: string; targets: string[]; rewrite?: string }>();
+  for (const hit of findToolNameHits(text, targets)) {
+    const key = `${hit.line}:${hit.tool}`;
+    const current = grouped.get(key) ?? { line: hit.line, tool: hit.tool, targets: [] };
+    if (!current.targets.includes(hit.target)) {
+      current.targets.push(hit.target);
+    }
+    if (!current.rewrite && hit.rewrite) {
+      current.rewrite = hit.rewrite.equivalent ?? hit.rewrite.neutral;
+    }
+    grouped.set(key, current);
+  }
+  return [...grouped.values()].map((group) => ({
+    id: "harness-tool-name",
+    severity: "warning" as const,
+    path: filePath,
+    line: group.line,
+    tool: group.tool,
+    target: group.targets.join(","),
+    message: `Line ${group.line}: \`${group.tool}\` is not a native tool on ${group.targets.join(", ")}.`,
+    hint: group.rewrite
+      ? `Safe rewrite: ${group.rewrite}. Re-run plan/migrate with --rewrite-tools to preview a dry-run diff before writing target files.`
+      : "No safe automatic rewrite; review the reference manually.",
+  }));
 }
 
 function secretFindings(filePath: string, text: string): LintFinding[] {

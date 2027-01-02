@@ -96,7 +96,7 @@ describe("v0.3.0 npm trusted publishing", () => {
       version: string;
       repository: { url: string };
     };
-    expect(pkg.version).toBe("0.8.1");
+    expect(pkg.version).toBe("0.8.2");
     expect(pkg.repository.url).toContain("https://github.com/intelligent-design-llc/rigswap");
     const readme = await readFile(path.join(repoRoot, "README.md"), "utf8");
     expect(readme).toContain("Trusted Publishing");

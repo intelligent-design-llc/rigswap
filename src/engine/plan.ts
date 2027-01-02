@@ -84,7 +84,7 @@ export async function planMigration(
     items.push(...emitted.items);
   }
   if (targets.includes("codex")) {
-    const emitted = emitCodex(scan.ir, backend);
+    const emitted = await emitCodex(scan.ir, backend);
     files.push(...emitted.files);
     items.push(...emitted.items);
   }

@@ -40,7 +40,10 @@ Fetch docs with WebFetch.
     expect(hits.every((finding) => finding.path.endsWith("SKILL.md") || finding.path.endsWith("CLAUDE.md"))).toBe(true);
     expect(
       hits.some(
-        (finding) => finding.tool === "AskUserQuestion" && finding.target === "codex" && finding.line === askLine,
+        (finding) =>
+          finding.tool === "AskUserQuestion" &&
+          (finding.target === "codex" || finding.target?.split(",").includes("codex")) &&
+          finding.line === askLine,
       ),
     ).toBe(true);
     expect(hits.some((finding) => finding.tool === "Task" && finding.message.includes("codex"))).toBe(true);
@@ -255,7 +258,7 @@ describe("v0.8.0 instruction-file coexistence", () => {
 
 describe("v0.8.0 CLI and version", () => {
   it("reports the new version and scan --json includes tool and coexistence fields", async () => {
-    expect(VERSION).toBe("0.8.1");
+    expect(VERSION).toBe("0.8.2");
     const root = await writeClaudeSkillRepo("Use AskUserQuestion.\n");
     await writeFile(path.join(root, "AGENTS.md"), "# Portable\n");
     const result = await capture(["scan", root, "--json", "--target", "codex"]);

@@ -58,6 +58,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .name("rigswap")
     .description("Unify agent rigs into a portable harness with local model routing.")
     .version(VERSION)
+    .exitOverride()
     .showHelpAfterError()
     .addHelpText(
       "after",
@@ -191,6 +192,7 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (flags.json) {
         process.stdout.write(jsonDump(result));
       } else if (result.dryRun) {
+        writeSkippedSources(plan.skippedSourceFiles);
         process.stdout.write(`Dry run: ${result.written.length} file(s) would change.\n`);
         for (const file of result.written) {
           process.stdout.write(`  ${file}\n`);
@@ -199,14 +201,21 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write("\n");
         process.stdout.write(formatDiffs(diffs));
       } else if (result.written.length === 0) {
-        process.stdout.write("Already up to date. No files written.\n");
+        writeSkippedSources(plan.skippedSourceFiles);
+        if (!plan.skippedSourceFiles?.length) {
+          process.stdout.write("Already up to date. No files written.\n");
+        } else {
+          process.stdout.write("No files written.\n");
+        }
       } else {
+        writeSkippedSources(plan.skippedSourceFiles);
         process.stdout.write(
           `Backup: .rigswap/backups/${result.backupId}/ | Manifest: .rigswap/manifest.json\n`,
         );
         process.stdout.write(`Wrote ${result.written.length} file(s).\n`);
         process.stdout.write("Next: review generated plugin stubs, then run `rigswap verify`.\n");
       }
+      writeRewriteWarnings(plan, Boolean(flags.rewriteTools), Boolean(flags.json));
     });
 
   program
@@ -620,7 +629,11 @@ export async function runCli(argv = process.argv): Promise<number> {
       return 2;
     }
     const message = error instanceof Error ? error.message : String(error);
-    if (/Invalid --/.test(message) || /too many arguments|unknown option/i.test(message)) {
+    if (
+      /Invalid --/.test(message) ||
+      /too many arguments|unknown option|unknown command/i.test(message) ||
+      (error instanceof Error && "code" in error && String((error as { code?: string }).code).startsWith("commander."))
+    ) {
       process.stderr.write(`${message}\n`);
       return 2;
     }
@@ -672,6 +685,34 @@ function scanTargets(flags: SharedFlags): { targets?: string[] } {
     return {};
   }
   return { targets: csv.split(",").map((part) => part.trim()).filter(Boolean) };
+}
+
+function writeSkippedSources(skipped: string[] | undefined): void {
+  if (!skipped || skipped.length === 0) {
+    return;
+  }
+  process.stdout.write(`Skipped source files (left untouched): ${skipped.join(", ")}\n`);
+  process.stdout.write(
+    "The source rig is left untouched, including when a target path is a symlink, hard link, or case-insensitive match for a source file.\n",
+  );
+}
+
+function writeRewriteWarnings(
+  plan: Awaited<ReturnType<typeof planMigration>>,
+  rewriteTools: boolean,
+  json: boolean,
+): void {
+  if (!rewriteTools || json) {
+    return;
+  }
+  const leftover = plan.findings.filter((finding) => finding.id === "harness-tool-name");
+  if (leftover.length === 0) {
+    return;
+  }
+  process.stdout.write("Tool-name rewrites left unchanged where no natural phrasing was safe:\n");
+  for (const finding of leftover) {
+    process.stdout.write(`  ${finding.path}${finding.line ? `:${finding.line}` : ""}: ${finding.message}\n`);
+  }
 }
 
 function writeOpenCodeNote(note: string | undefined, json: boolean): void {

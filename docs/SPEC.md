@@ -1,7 +1,7 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.8.1  
+**Status:** v0.8.2  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
@@ -126,6 +126,8 @@ v0.7.1 hardens path containment for generated files and `extends:` reads, caps r
 v0.8.0 adds harness-specific tool-name lint, opt-in `--rewrite-tools`, and `CLAUDE.md` / `AGENTS.md` coexistence warnings.
 
 v0.8.1 skips writes when a target resolves to a source through a symlink, hard link, or case-insensitive path; naturalizes tool-name rewrites; prints migrate dry-run diffs; groups verify findings; and documents commands in `AGENTS.md`.
+
+v0.8.2 makes migrate report skipped linked sources, polishes tool-name rewrites, emits Codex `.agents/skills`, checks generated skill Markdown in verify, and reports the 1 MB extends cap after chunked aborts.
 
 ---
 
