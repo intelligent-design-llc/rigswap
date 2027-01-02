@@ -49,6 +49,10 @@ export function normalizeOpenCodeConfig(
       next.permissions = [...converted, ...current];
     }
     delete next.permission;
+    if (next.provider !== undefined && next.providers === undefined) {
+      next.providers = next.provider;
+    }
+    delete next.provider;
     return next;
   }
   next.mcp = normalizeMcpToV1(next.mcp);
@@ -56,6 +60,10 @@ export function normalizeOpenCodeConfig(
     next.permission = permissionsArrayToV1(next.permissions);
   }
   delete next.permissions;
+  if (next.providers !== undefined && next.provider === undefined) {
+    next.provider = next.providers;
+  }
+  delete next.providers;
   return next;
 }
 

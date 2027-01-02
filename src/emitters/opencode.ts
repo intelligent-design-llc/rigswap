@@ -56,6 +56,8 @@ export async function emitOpenCode(
       "partial",
       ".mcp.json + settings",
       `OpenCode ${version} project config`,
+      undefined,
+      version,
     ),
   );
   const globalServers = ir.scope === "all" ? ir.mcpServers.filter((server) => server.source.scope === "global") : [];
@@ -82,6 +84,7 @@ export async function emitOpenCode(
       source: "~/.claude.json",
       target: "opencode",
       reason: "OpenCode user-level MCP and model config",
+      opencodeVersion: version,
     });
     items.push({
       source: "~/.claude.json",
@@ -174,7 +177,10 @@ export async function emitOpenCode(
         frontmatter.permissions = permissions;
       }
     }
-    files.push(plannedAsset(ir, dest, stringifyFrontmatter(frontmatter, agent.body), "partial", agent.source.path, "Subagent"));
+    files.push({
+      ...plannedAsset(ir, dest, stringifyFrontmatter(frontmatter, agent.body), "partial", agent.source.path, "Subagent"),
+      opencodeVersion: version,
+    });
     items.push({
       source: rel(ir.root, agent.source.path),
       destination: dest.path,
@@ -206,7 +212,10 @@ export async function emitOpenCode(
   }
 
   void backend;
-  return { files, items };
+  return {
+    files: files.map((planned) => (planned.target === "opencode" ? { ...planned, opencodeVersion: version } : planned)),
+    items,
+  };
 }
 
 function buildOpenCodeConfig(
@@ -407,6 +416,7 @@ function file(
   source: string,
   reason: string,
   mode?: number,
+  opencodeVersion?: OpenCodeVersion,
 ): PlannedFile {
   return {
     path: relativePath,
@@ -417,6 +427,7 @@ function file(
     source,
     target: "opencode",
     reason,
+    ...(opencodeVersion ? { opencodeVersion } : {}),
     ...(mode !== undefined ? { mode } : {}),
   };
 }

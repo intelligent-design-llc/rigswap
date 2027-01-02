@@ -39,6 +39,7 @@ import { isRewritableToolFile, rewriteToolNames } from "../tool-names.js";
 import type {
   BackendId,
   MigrationPlan,
+  OpenCodeVersion,
   OpenCodeVersionRequest,
   PermissionSet,
   PlanItem,
@@ -159,7 +160,7 @@ export async function planMigration(
   const guarded = await guardSourceOverwrites(scan, dedupeFiles(files), items);
   const mergedMarkdown = await mergeExistingManagedMarkdown(guarded.files);
   const managed = managedFromGeneratedFiles(mergedMarkdown);
-  const mergedJson = await mergeExistingJsonConfigs(mergedMarkdown, scan.root);
+  const mergedJson = await mergeExistingJsonConfigs(mergedMarkdown, scan.root, detection.version);
   const mergedFiles = await mergeExistingTomlConfigs(mergedJson, scan.root);
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
@@ -317,7 +318,11 @@ function managedFromGeneratedFiles(files: PlannedFile[]): { mcpServers: string[]
   return { mcpServers: [...mcpServers], permissions };
 }
 
-async function mergeExistingJsonConfigs(files: PlannedFile[], root: string): Promise<PlannedFile[]> {
+async function mergeExistingJsonConfigs(
+  files: PlannedFile[],
+  root: string,
+  fallbackVersion: OpenCodeVersion,
+): Promise<PlannedFile[]> {
   const merged: PlannedFile[] = [];
   mergeWarnings.length = 0;
   for (const file of files) {
@@ -339,7 +344,7 @@ async function mergeExistingJsonConfigs(files: PlannedFile[], root: string): Pro
     let content = mergedFile.content;
     if (path.basename(file.path) === "opencode.json") {
       const parsed = JSON.parse(content) as Record<string, unknown>;
-      const version = file.reason.includes("v1") ? "v1" : "v2";
+      const version = file.opencodeVersion ?? fallbackVersion;
       const normalized = normalizeOpenCodeConfig(parsed, version);
       if (version === "v2" && Array.isArray(normalized.permissions)) {
         normalized.permissions = orderOpenCodePermissions(

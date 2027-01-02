@@ -240,6 +240,7 @@ export interface PlannedFile {
   source: string;
   target: TargetId | "state";
   reason: string;
+  opencodeVersion?: OpenCodeVersion;
   mode?: number;
 }
 

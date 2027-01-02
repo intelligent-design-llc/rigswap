@@ -397,6 +397,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--worktrees", "sync the canonical harness into every git worktree")
     .option("--rewrite-tools", "rewrite harness-specific tool names in generated target files")
     .option("--force", "overwrite generated files that were edited after the last write")
+    .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--strict", "exit 3 when any deny rule is PARTIAL or UNENFORCED")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags & { plan?: boolean }) => {
@@ -426,6 +427,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         offline: Boolean(flags.offline),
         rewriteTools: Boolean(flags.rewriteTools),
         force: Boolean(flags.force),
+        opencodeVersion: parseOpenCodeVersionFlag(flags.opencodeVersion),
       });
       if (flags.json) {
         process.stdout.write(jsonDump(result));

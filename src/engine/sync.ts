@@ -8,7 +8,7 @@ import {
 } from "../harness/manifest.js";
 import { parseProject } from "../parsers/index.js";
 import { collectSourcePaths } from "../parsers/merge.js";
-import type { LintFinding, ScanResult } from "../types.js";
+import type { LintFinding, OpenCodeVersionRequest, ScanResult } from "../types.js";
 import { STATE_DIR, VERSION } from "../version.js";
 import { lintProject, scoreCompatibility } from "../lint.js";
 import { isGeneratedHarnessOutput, isManagedOutput } from "../managed.js";
@@ -41,6 +41,7 @@ export interface HarnessCommandOptions {
   workspace?: Workspace;
   rewriteTools?: boolean;
   force?: boolean;
+  opencodeVersion?: OpenCodeVersionRequest;
 }
 
 export async function syncHarness(
@@ -71,6 +72,7 @@ export async function syncHarness(
       "local-fast": loaded.resolved.models["local-fast"],
     },
     rewriteTools: Boolean(options.rewriteTools),
+    ...(options.opencodeVersion ? { opencodeVersion: options.opencodeVersion } : {}),
   });
   if (workspace.global) {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);

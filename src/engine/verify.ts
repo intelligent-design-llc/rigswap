@@ -145,7 +145,7 @@ export async function verifyProject(
     }
   }
 
-  findings.push(...(await verifyWithOpenCode(resolved, options)));
+  findings.push(...(await verifyWithOpenCode(resolved, { ...options, homeDir: workspace.homeDir, scope: workspace.global ? "global" : workspace.scanScope })));
   findings.push(...(await findInstructionCoexistence(resolved)));
   findings.push(...(await verifyGeneratedToolNames(resolved, managed)));
   findings.push(...(await verifyCodexPermissionCarryover(resolved)));
@@ -349,60 +349,90 @@ async function verifyCodexPermissionCarryover(root: string): Promise<LintFinding
 
 async function verifyWithOpenCode(
   root: string,
-  options: { opencodeVersion?: OpenCodeVersionRequest; pathEnv?: string },
+  options: {
+    opencodeVersion?: OpenCodeVersionRequest;
+    pathEnv?: string;
+    homeDir?: string;
+    scope?: "repo" | "global" | "all";
+  },
 ): Promise<LintFinding[]> {
-  const configPath = path.join(root, "opencode.json");
-  if (!(await pathExists(configPath))) {
-    return [];
+  const findings: LintFinding[] = [];
+  const configs = [path.join(root, "opencode.json")];
+  if ((options.scope === "all" || options.scope === "global") && options.homeDir) {
+    configs.push(path.join(options.homeDir, ".config", "opencode", "opencode.json"));
   }
-  const text = (await readTextIfExists(configPath)) ?? "";
-  const emitted = detectEmittedVersion(text);
   const requested = options.opencodeVersion ?? "auto";
-  const detection = await detectOpenCodeVersion({
-    requested: requested === "auto" ? emitted : requested,
-    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
-  });
-  if (!detection.binary) {
-    return [];
-  }
-  if (requested !== "auto" && requested !== emitted) {
-    return [
-      {
-        id: "opencode-version-mismatch",
-        severity: "warning",
-        path: "opencode.json",
-        message: `verify --opencode-version ${requested} does not match the emitted ${emitted} config.`,
-      },
-    ];
-  }
-
-  try {
-    const { stdout, stderr } = await runBinary(detection.binary, ["debug", "config"], {
-      cwd: root,
-      timeout: 8000,
-      env: { ...process.env, ...(options.pathEnv ? { PATH: options.pathEnv } : {}) },
+  for (const configPath of configs) {
+    if (!(await pathExists(configPath))) {
+      continue;
+    }
+    const text = (await readTextIfExists(configPath)) ?? "";
+    const emitted = detectEmittedVersion(text);
+    const detection = await detectOpenCodeVersion({
+      requested: requested === "auto" ? emitted : requested,
+      ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
     });
-    const output = `${stdout}\n${stderr}`.trim();
-    return [
-      {
+    if (requested !== "auto" && requested !== emitted) {
+      findings.push({
+        id: "opencode-version-mismatch",
+        severity: "error",
+        path: configPath,
+        message: `verify --opencode-version ${requested} does not match the emitted ${emitted} config.`,
+      });
+      continue;
+    }
+    if (!detection.binary) {
+      continue;
+    }
+    try {
+      const { stdout, stderr } = await runBinary(detection.binary, ["debug", "config"], {
+        cwd: path.dirname(configPath),
+        timeout: 8000,
+        env: { ...process.env, ...(options.pathEnv ? { PATH: options.pathEnv } : {}) },
+      });
+      const output = `${stdout}\n${stderr}`.trim();
+      findings.push({
         id: "opencode-debug-config",
         severity: "info",
-        path: "opencode.json",
-        message: `${path.basename(detection.binary)} debug config accepted opencode.json.`,
+        path: configPath,
+        message: `${path.basename(detection.binary)} debug config accepted ${path.basename(configPath)}.`,
         ...(output ? { hint: output.slice(0, 240) } : {}),
-      },
-    ];
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return [
-      {
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      findings.push({
         id: "opencode-debug-config",
         severity: "error",
-        path: "opencode.json",
-        message: `OpenCode rejected opencode.json: ${message}`,
-      },
-    ];
+        path: configPath,
+        message: `OpenCode rejected ${path.basename(configPath)}: ${message}`,
+      });
+    }
   }
+  const agentDirs = [path.join(root, ".opencode", "agents")];
+  if ((options.scope === "all" || options.scope === "global") && options.homeDir) {
+    agentDirs.push(path.join(options.homeDir, ".config", "opencode", "agents"));
+  }
+  const expected = requested === "auto" ? undefined : requested;
+  if (expected) {
+    for (const dir of agentDirs) {
+      for (const file of await listFilesRecursive(dir)) {
+        if (!file.endsWith(".md")) {
+          continue;
+        }
+        const text = (await readTextIfExists(file)) ?? "";
+        const emitted = /^permissions:/m.test(text) ? "v2" : /^permission:/m.test(text) ? "v1" : undefined;
+        if (emitted && emitted !== expected) {
+          findings.push({
+            id: "opencode-version-mismatch",
+            severity: "error",
+            path: file,
+            message: `verify --opencode-version ${expected} does not match the emitted ${emitted} subagent permissions.`,
+          });
+        }
+      }
+    }
+  }
+  return findings;
 }
 
 async function readManagedFiles(root: string): Promise<Set<string> | undefined> {
