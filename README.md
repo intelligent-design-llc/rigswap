@@ -8,7 +8,7 @@ Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/M
 
 ## Quickstart
 
-![rigswap v0.7.1 demo](docs/rigswap-demo.gif)
+![rigswap v0.8.0 demo](docs/rigswap-demo.gif)
 
 ```bash
 npx rigswap demo
@@ -45,14 +45,14 @@ npx rigswap rollback --all --yes
 
 | Command | What it does |
 |---|---|
-| `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or a CSV. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
-| `rigswap plan [path]` | Deterministic file plan and unified diff. `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--json` |
-| `rigswap diff [path]` | Unified diff of planned changes. `--from`, `--opencode-version` |
-| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--opencode-version` |
+| `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or a CSV, `--target` / `--targets` to lint tool names against specific harnesses. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
+| `rigswap plan [path]` | Deterministic file plan and unified diff. `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--rewrite-tools`, `--json` |
+| `rigswap diff [path]` | Unified diff of planned changes. `--from`, `--opencode-version`, `--rewrite-tools` |
+| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--opencode-version`, `--rewrite-tools` |
 | `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks that emitted files contain no plaintext secrets, validates Cursor / Aider / Windsurf MCP configs, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH |
 | `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. `--yes` / `-y`, `--path`, `--all`, `--remove-manifest` |
 | `rigswap init [path]` | Scan existing rigs (`--from auto` by default) and write canonical `rigswap.yaml`. `--yes`, `--force`, `--backend`, `--preset`, `--target` / `--targets` |
-| `rigswap sync [path]` | Regenerate enabled targets from `rigswap.yaml`, snapshot overwritten files, and record SHA-256 checksums in `.rigswap/state.json`. `--dry-run` / `--plan`, `--yes`, `--worktrees` |
+| `rigswap sync [path]` | Regenerate enabled targets from `rigswap.yaml`, snapshot overwritten files, and record SHA-256 checksums in `.rigswap/state.json`. `--dry-run` / `--plan`, `--yes`, `--worktrees`, `--rewrite-tools` |
 | `rigswap drift [path]` | Compare managed files with `.rigswap/state.json` and `rigswap.yaml`. Reports `in-sync`, `modified`, `missing`, or `stale`. `--json`. Exits `1` on drift. |
 | `rigswap doctor [path]` | Report harness CLIs on PATH and env-var names referenced by the manifest (set vs missing). `--live` probes `/v1/models` with Ollama `/api/tags` fallback. `--backend`, `--endpoint`, `--timeout`, `--apply` |
 | `rigswap wizard [path]` | Interactive TTY flow: detect sources, choose preset/backend, optional live probe, preview, write `rigswap.yaml`, and sync |
@@ -112,7 +112,7 @@ npx rigswap sync --global --yes
 Use the composite GitHub Action:
 
 ```yaml
-- uses: intelligent-design-llc/rigswap@v0.7.1
+- uses: intelligent-design-llc/rigswap@v0.8.0
   with:
     working-directory: .
     verify: "true"
@@ -203,6 +203,10 @@ The OpenCode compatibility plugin keeps V1 default-export-only and V2 `setup()` 
 - Claude `@path` imports that should be reviewed or inlined
 - source conflicts or duplicate MCP servers when multiple rigs are present
 - plaintext secrets and tokens in instructions, MCP headers, URLs, and args
+- harness-specific tool names left in skills, commands, and instructions after a rig change (`AskUserQuestion`, `TodoWrite`, `WebFetch`, Cursor `codebase_search`, Codex `apply_patch`, and similar). Findings include file, line, tool name, and target harness. Ordinary English such as `task` or `skill` is ignored; ambiguous names match only in tool-like contexts (`Task` tool, `` `Task` ``, `Task(`).
+- `CLAUDE.md` / `AGENTS.md` coexistence, including nested directories and similar pairs such as Copilot or Cursor instruction files. The warning lists which file each harness loads and what may be ignored or duplicated. Source files are never modified.
+
+`--rewrite-tools` is opt-in on `plan`, `diff`, `migrate`, and `sync`. It rewrites only generated target files, only where the catalog has a safe equivalent or neutral phrasing, and only after a dry-run/diff. Source files stay untouched, including when a source is also a selected target. Rollback restores the pre-rewrite snapshot.
 
 ## Publishing
 

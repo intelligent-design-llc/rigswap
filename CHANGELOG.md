@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+- Lint harness-specific tool names in instructions, skills, commands, rules, and subagents. Findings include file, line, tool name, and target harness, and appear in `scan`, `plan`, and `verify`.
+- Add a data-driven tool-name catalog covering Claude Code, Cursor, and Codex names, with a contextual matcher so ordinary English such as `task` is not flagged.
+- Add opt-in `--rewrite-tools` on `plan`, `diff`, `migrate`, and `sync`. Rewrites run only on generated target files, preview as a dry-run/diff, stay rollback-compatible, and never edit source files or a source that is also a target.
+- Warn when `CLAUDE.md` and `AGENTS.md` (and similar harness instruction files) coexist in the project root or nested directories, including which file each harness loads. Warnings never modify or delete those files.
+
 ## 0.7.1
 
 - Block path-traversal writes from crafted `name` / `dirName` values in `rigswap.yaml` and inherited packs, with schema checks, emitter guards, and root-containment in `sync` / `rollback`.

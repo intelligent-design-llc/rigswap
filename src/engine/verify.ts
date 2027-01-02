@@ -11,6 +11,8 @@ import { loadHarness } from "../harness/load.js";
 import type { LintFinding, OpenCodeVersion, OpenCodeVersionRequest, RunManifest } from "../types.js";
 import type { Workspace } from "./workspace.js";
 import { resolveWorkspace } from "./workspace.js";
+import { findInstructionCoexistence } from "../coexist.js";
+import { DEFAULT_TOOL_LINT_TARGETS, findToolNameHits } from "../tool-names.js";
 
 export interface VerifyResult {
   ok: boolean;
@@ -139,9 +141,42 @@ export async function verifyProject(
   }
 
   findings.push(...(await verifyWithOpenCode(resolved, options)));
+  findings.push(...(await findInstructionCoexistence(resolved)));
+  findings.push(...(await verifyGeneratedToolNames(resolved, managed)));
 
   const ok = findings.every((finding) => finding.severity !== "error");
   return { ok, findings };
+}
+
+async function verifyGeneratedToolNames(
+  root: string,
+  managed: Set<string> | undefined,
+): Promise<LintFinding[]> {
+  const findings: LintFinding[] = [];
+  const candidates = ["AGENTS.md", "CONVENTIONS.md", ".goosehints", ".rules"];
+  for (const relative of candidates) {
+    if (managed && !managed.has(relative)) {
+      continue;
+    }
+    const filePath = path.join(root, relative);
+    const text = await readTextIfExists(filePath);
+    if (!text) {
+      continue;
+    }
+    for (const hit of findToolNameHits(text, DEFAULT_TOOL_LINT_TARGETS)) {
+      findings.push({
+        id: "harness-tool-name",
+        severity: "warning",
+        path: relative,
+        line: hit.line,
+        tool: hit.tool,
+        target: hit.target,
+        message: `Line ${hit.line}: \`${hit.tool}\` is not a native tool on ${hit.target}.`,
+        hint: "Preview replacements with `rigswap plan --rewrite-tools` before rewriting generated files.",
+      });
+    }
+  }
+  return findings;
 }
 
 async function verifyWithOpenCode(

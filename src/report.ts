@@ -76,7 +76,8 @@ export function formatFindings(findings: LintFinding[]): string {
 
 function formatFinding(finding: LintFinding): string {
   const hint = finding.hint ? ` — ${finding.hint}` : "";
-  return `  [${finding.severity}] ${finding.path}: ${redactSecrets(finding.message)}${hint}`;
+  const location = finding.line ? `${finding.path}:${finding.line}` : finding.path;
+  return `  [${finding.severity}] ${location}: ${redactSecrets(finding.message)}${hint}`;
 }
 
 export function jsonDump(value: unknown): string {

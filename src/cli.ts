@@ -49,6 +49,7 @@ interface SharedFlags {
   worktrees?: boolean;
   debounce?: string;
   worktree?: string;
+  rewriteTools?: boolean;
 }
 
 export async function runCli(argv = process.argv): Promise<number> {
@@ -70,6 +71,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--global", "operate on the user-level machine rig")
     .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
+    .option("--target <csv>", "lint tool names against these target harnesses")
+    .option("--targets <csv>", "alias for --target")
     .option("--json", "print JSON")
     .option("--strict", "exit 3 when warnings are present")
     .addHelpText(
@@ -83,6 +86,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         workspace.global ? "global" : parseScope(flags.scope),
         workspace.homeDir,
         parseFrom(flags.from),
+        scanTargets(flags),
       );
       if (flags.json) {
         process.stdout.write(
@@ -115,6 +119,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--resolved", "print the resolved rigswap.yaml after extends")
     .option("--offline", "resolve extends from local files and cache only")
+    .option("--rewrite-tools", "rewrite harness-specific tool names in planned target files")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       if (flags.resolved) {
@@ -146,6 +151,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--preset <preset>", "migration preset", "portable-all")
     .option("--endpoint <url>", "custom OpenAI-compatible base URL")
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
+    .option("--rewrite-tools", "rewrite harness-specific tool names in planned target files")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
@@ -172,6 +178,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--opencode-version <version>", "auto | v1 | v2", "auto")
     .option("--dry-run", "preview writes without changing disk")
     .option("--yes", "apply without prompting")
+    .option("--rewrite-tools", "rewrite harness-specific tool names in generated target files")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       if (!flags.dryRun && !flags.yes) {
@@ -338,6 +345,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--offline", "resolve extends from local files and cache only")
     .option("--worktrees", "sync the canonical harness into every git worktree")
+    .option("--rewrite-tools", "rewrite harness-specific tool names in generated target files")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags & { plan?: boolean }) => {
       const dryRun = Boolean(flags.dryRun || flags.plan);
@@ -364,6 +372,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         dryRun,
         workspace: workspaceFrom(targetPath, flags),
         offline: Boolean(flags.offline),
+        rewriteTools: Boolean(flags.rewriteTools),
       });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
@@ -633,6 +642,7 @@ function planOptions(flags: SharedFlags): {
   target?: string;
   endpoint?: string;
   opencodeVersion: OpenCodeVersionRequest;
+  rewriteTools?: boolean;
 } {
   const options: {
     preset: PresetId;
@@ -640,6 +650,7 @@ function planOptions(flags: SharedFlags): {
     target?: string;
     endpoint?: string;
     opencodeVersion: OpenCodeVersionRequest;
+    rewriteTools?: boolean;
   } = {
     preset: parsePreset(flags.preset),
     backend: parseBackend(flags.backend),
@@ -648,7 +659,16 @@ function planOptions(flags: SharedFlags): {
   if (flags.targets) options.target = flags.targets;
   else if (flags.target) options.target = flags.target;
   if (flags.endpoint) options.endpoint = flags.endpoint;
+  if (flags.rewriteTools) options.rewriteTools = true;
   return options;
+}
+
+function scanTargets(flags: SharedFlags): { targets?: string[] } {
+  const csv = flags.targets ?? flags.target;
+  if (!csv) {
+    return {};
+  }
+  return { targets: csv.split(",").map((part) => part.trim()).filter(Boolean) };
 }
 
 function writeOpenCodeNote(note: string | undefined, json: boolean): void {

@@ -1,7 +1,7 @@
 # rigswap — CLI Specification & Migration Mapping
 
 **Project:** `rigswap`  
-**Status:** v0.7.1  
+**Status:** v0.8.0  
 **Package / binary:** `rigswap` (`npx rigswap`)  
 **State directory:** `.rigswap/`
 
@@ -90,7 +90,7 @@ Backends: `llama-swap` (`:8081/v1`), Ollama (`:11434/v1`), vLLM (`:8000/v1`), Op
 | `rigswap doctor [path]` | Only with `--apply` |
 | `rigswap wizard` / `rigswap demo` | Wizard yes after confirm; demo writes a sandbox copy |
 
-Flags: `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or CSV, `--target` / `--targets <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`.
+Flags: `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or CSV, `--target` / `--targets <csv>`, `--backend`, `--preset`, `--endpoint`, `--opencode-version auto\|v1\|v2`, `--json`, `--dry-run`, `--yes`, `--strict`, `--rewrite-tools`.
 
 Presets: `portable-all` (default), `open-source`, `open-source-all`, `opencode-litellm`, `codex-local`, `cursor`, `aider`, `windsurf`, `cline`, `continue`, `goose`.
 
@@ -123,6 +123,8 @@ v0.7 adds remote `extends:` packs (`github:`, `npm:`, `https://`), `rigswap watc
 
 v0.7.1 hardens path containment for generated files and `extends:` reads, caps remote pack downloads, supports sha256 pins, and warns when remote packs introduce executable commands or permissive rules.
 
+v0.8.0 adds harness-specific tool-name lint, opt-in `--rewrite-tools`, and `CLAUDE.md` / `AGENTS.md` coexistence warnings.
+
 ---
 
 ## 6. Lint
@@ -136,3 +138,7 @@ v0.7.1 hardens path containment for generated files and `extends:` reads, caps r
 - non-portable hooks
 - Claude features that cannot be losslessly converted (plugins/marketplaces, output styles, `settings.env`, `defaultMode`, MCP `cwd`/`oauth`, command `allowed-tools` / `argument-hint`, agent `mcpServers`)
 - plaintext secrets (redacted in output)
+- harness-specific tool names (`AskUserQuestion`, `TodoWrite`, `Task`/`Skill` in tool contexts, Cursor `codebase_search`, Codex `apply_patch`, …) with file, line, tool, and target harness
+- `CLAUDE.md` / `AGENTS.md` and similar instruction-file coexistence in the root or nested directories (warn only)
+
+`--rewrite-tools` rewrites planned target Markdown when a catalog mapping is safe. It never edits source files.

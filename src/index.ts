@@ -9,6 +9,13 @@ export { parseGooseProject } from "./parsers/goose.js";
 export { parseProject, detectSources } from "./parsers/index.js";
 export { parseFrom } from "./engine/options.js";
 export { lintProject, scoreCompatibility } from "./lint.js";
+export { findInstructionCoexistence, INSTRUCTION_FILE_SPECS, HARNESS_LOAD_RULES } from "./coexist.js";
+export {
+  findToolNameHits,
+  rewriteToolNames,
+  TOOL_NAME_CATALOG,
+  DEFAULT_TOOL_LINT_TARGETS,
+} from "./tool-names.js";
 export { scanProject } from "./engine/scan.js";
 export { planMigration } from "./engine/plan.js";
 export { diffPlan } from "./engine/diff.js";
