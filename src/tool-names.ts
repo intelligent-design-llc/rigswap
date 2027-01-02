@@ -320,8 +320,9 @@ export const TOOL_NAME_CATALOG: ToolNameEntry[] = [
       {
         claude: { equivalent: "Grep", neutral: "search the codebase" },
         opencode: { equivalent: "grep", neutral: "search the codebase" },
+        codex: { neutral: "search the codebase" },
       },
-      { neutral: "use the target harness equivalent" },
+      { neutral: "search the codebase" },
     ),
   },
   {
@@ -511,7 +512,7 @@ function isToolLikeContext(line: string, index: number, length: number): boolean
 }
 
 function rewriteFor(entry: ToolNameEntry, token: string, harness: ToolHarnessId): ToolRewrite | undefined {
-  if (token !== entry.name && (entry.name === "codebase_search" || entry.name === "apply_patch")) {
+  if (token !== entry.name && entry.name === "apply_patch") {
     return { neutral: "use the target harness equivalent" };
   }
   if (harness === "agents-md") {
@@ -535,7 +536,12 @@ function naturalEdit(
   const backticked = lineBefore.endsWith("`") && after.startsWith("`");
   const callMatch = after.match(/^\([^)]*\)/);
   const toolWord = after.match(/^\s+tools?\b/i);
-  const useEquivalent = Boolean(hit.rewrite.equivalent) && hit.target !== "agents-md";
+  const multiToolList = /\band\b/i.test(text.slice(lineStart, text.indexOf("\n", lineStart) === -1 ? undefined : text.indexOf("\n", lineStart)));
+  const useEquivalent =
+    Boolean(hit.rewrite.equivalent) &&
+    hit.target !== "agents-md" &&
+    !multiToolList &&
+    (backticked || Boolean(toolWord) || Boolean(callMatch) || /\b(use|call|invoke|run)\s+(?:the\s+)?$/i.test(lineBefore));
   const forms = phraseForms(hit.rewrite.neutral);
   const toolPhrase = useEquivalent && hit.rewrite.equivalent ? `the \`${hit.rewrite.equivalent}\` tool` : undefined;
 
@@ -561,7 +567,8 @@ function naturalEdit(
   const verbMatch = lineBefore.match(/\b(use|call|invoke|run)\s+(?:the\s+)?$/i);
   if (verbMatch && verbMatch.index !== undefined) {
     const end = hit.index + hit.length + (toolWord ? toolWord[0].length : 0);
-    const sentenceStart = lineBefore.slice(0, verbMatch.index).trim() === "" || /[.!?]\s+$/.test(lineBefore.slice(0, verbMatch.index));
+    const prefix = lineBefore.slice(0, verbMatch.index);
+    const sentenceStart = prefix.trim() === "" || /^\s*[-*]\s*$/.test(prefix) || /[.!?]\s+$/.test(prefix);
     const verb = sentenceStart ? capitalize(verbMatch[1] ?? "Use") : (verbMatch[1] ?? "use").toLowerCase();
     if (toolPhrase) {
       return {
@@ -611,11 +618,16 @@ function naturalEdit(
     };
   }
 
+  if (/^\s*Tools:\s*/i.test(lineBefore) || /(?:^|,\s*)$/.test(lineBefore.trim()) && /Tools:/i.test(text.slice(lineStart, hit.index))) {
+    return undefined;
+  }
+
   if (backticked) {
+    const phrase = useEquivalent && hit.rewrite.equivalent ? hit.rewrite.equivalent : forms.noun;
     return {
-      start: hit.index,
-      end: hit.index + hit.length,
-      replacement: useEquivalent && hit.rewrite.equivalent ? hit.rewrite.equivalent : forms.noun,
+      start: hit.index - 1,
+      end: hit.index + hit.length + 1,
+      replacement: phrase,
     };
   }
 
@@ -623,7 +635,7 @@ function naturalEdit(
     return { start: hit.index, end: hit.index + hit.length, replacement: toolPhrase };
   }
 
-  const sentenceStart = lineBefore.trim() === "" || /[.!?]\s+$/.test(lineBefore);
+  const sentenceStart = lineBefore.trim() === "" || /[.!?]\s+$/.test(lineBefore) || /^\s*[-*]\s+$/.test(lineBefore);
   if (sentenceStart) {
     return { start: hit.index, end: hit.index + hit.length, replacement: forms.imperative };
   }

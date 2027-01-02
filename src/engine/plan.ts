@@ -8,7 +8,8 @@ import { emitCursor } from "../emitters/cursor.js";
 import { emitAmp } from "../emitters/amp.js";
 import { emitGoose } from "../emitters/goose.js";
 import { emitLiteLLM } from "../emitters/litellm.js";
-import { mergeJsonSettingsFile } from "../emitters/json-settings.js";
+import { mergeJsonSettingsFileDetailed, normalizeOpenCodeConfig } from "../emitters/json-settings.js";
+import { mapClaudePermissionToCodex } from "../codex-rules.js";
 import { emitOpenCode } from "../emitters/opencode.js";
 import { emitWindsurf } from "../emitters/windsurf.js";
 import { emitZed } from "../emitters/zed.js";
@@ -145,6 +146,14 @@ export async function planMigration(
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
   findings.push(...targetFidelityFindings(scan, targets, plannedFiles));
+  for (const warning of mergeWarnings) {
+    findings.push({
+      id: "config-merge-kept-existing",
+      severity: "warning",
+      path: scan.root,
+      message: warning,
+    });
+  }
   if ((targets.includes("opencode") || targets.includes("codex")) && !targets.includes("litellm")) {
     findings.push({
       id: "litellm-config-needed",
@@ -199,8 +208,11 @@ async function guardSourceOverwrites(
   return { files: kept, items: nextItems, skipped };
 }
 
+const mergeWarnings: string[] = [];
+
 async function mergeExistingJsonConfigs(files: PlannedFile[]): Promise<PlannedFile[]> {
   const merged: PlannedFile[] = [];
+  mergeWarnings.length = 0;
   for (const file of files) {
     if (!file.path.endsWith(".json") && !file.path.endsWith("opencode.json")) {
       merged.push(file);
@@ -210,12 +222,16 @@ async function mergeExistingJsonConfigs(files: PlannedFile[]): Promise<PlannedFi
       merged.push(file);
       continue;
     }
-    try {
-      const generated = JSON.parse(file.content) as Record<string, unknown>;
-      merged.push({ ...file, content: await mergeJsonSettingsFile(file.absolutePath, generated) });
-    } catch {
-      merged.push(file);
+    const generated = JSON.parse(file.content) as Record<string, unknown>;
+    const mergedFile = await mergeJsonSettingsFileDetailed(file.absolutePath, generated);
+    mergeWarnings.push(...mergedFile.warnings);
+    let content = mergedFile.content;
+    if (path.basename(file.path) === "opencode.json") {
+      const parsed = JSON.parse(content) as Record<string, unknown>;
+      const version = file.reason.includes("v1") ? "v1" : "v2";
+      content = `${JSON.stringify(normalizeOpenCodeConfig(parsed, version), null, 2)}\n`;
     }
+    merged.push({ ...file, content });
   }
   return merged;
 }
@@ -230,6 +246,38 @@ function targetFidelityFindings(scan: ScanResult, targets: TargetId[], files: Pl
       message: "Codex cannot enforce every Claude permission or subagent tool list exactly.",
       hint: "Review AGENTS.md, .codex/config.toml, .codex/rules, and .codex/agents after migration. Deny rules are preserved as guidance and Codex policy where possible.",
     });
+  }
+  if (targets.includes("codex")) {
+    for (const rule of [...scan.ir.permissions.deny, ...scan.ir.permissions.ask, ...scan.ir.permissions.allow]) {
+      const mapped = mapClaudePermissionToCodex(rule, "forbidden");
+      if (!mapped.enforceable) {
+        findings.push({
+          id: "codex-rule-unenforced",
+          severity: "warning",
+          path: scan.root,
+          message: `Codex cannot enforce permission rule ${rule}.`,
+          hint: mapped.reason ?? "The rule is preserved as AGENTS.md guidance.",
+        });
+      }
+    }
+  }
+  if (scan.sources.includes("codex") && (targets.includes("opencode") || targets.includes("cursor"))) {
+    for (const agent of scan.ir.agents) {
+      findings.push({
+        id: "codex-subagent-carried",
+        severity: "info",
+        path: agent.source.path,
+        message: `Codex subagent ${agent.name} is carried into the target as guidance or a native subagent.`,
+      });
+    }
+    if (scan.ir.permissions.deny.length > 0) {
+      findings.push({
+        id: "codex-exec-rules-carried",
+        severity: "warning",
+        path: scan.root,
+        message: `Codex execpolicy rules were imported: ${scan.ir.permissions.deny.join(", ")}.`,
+      });
+    }
   }
   for (const command of scan.ir.commands) {
     if (/!`[^`]+`/.test(command.body)) {

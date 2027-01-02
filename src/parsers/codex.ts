@@ -2,7 +2,9 @@ import path from "node:path";
 import { asString } from "../frontmatter.js";
 import { pathExists, readTextIfExists } from "../fsutil.js";
 import type { ProjectIR } from "../types.js";
+import { parseCodexPrefixRules } from "../codex-rules.js";
 import { ingestMcpServers, readTomlIfExists } from "./mcp-ingest.js";
+import { listFilesBySuffix } from "../fsutil.js";
 import {
   agentFromProfile,
   buildGenericInventory,
@@ -26,6 +28,8 @@ export async function parseCodexProject(
 
   if (options.scope === "repo" || options.scope === "all") {
     await parseCodexConfig(ir, path.join(root, ".codex", "config.toml"), "repo");
+    await collectCodexAgents(ir, path.join(root, ".codex"), "repo");
+    await collectCodexRules(ir, path.join(root, ".codex", "rules"), "repo");
     await collectSkillDirs(ir, path.join(root, ".codex", "skills"), "repo");
     await collectSkillDirs(ir, path.join(root, ".agents", "skills"), "repo");
     await collectCodexInstructions(ir, root, Boolean(options.otherSourcesPresent));
@@ -130,5 +134,64 @@ async function parseCodexConfig(
       }
       ir.agents.push(agentFromProfile(name, filePath, scope, value as Record<string, unknown>));
     }
+  }
+}
+
+async function collectCodexAgents(ir: ProjectIR, codexDir: string, scope: "repo" | "global"): Promise<void> {
+  const agentsDir = path.join(codexDir, "agents");
+  for (const file of await listFilesBySuffix(agentsDir, [".toml"])) {
+    if (ir.agents.some((agent) => agent.source.path === file)) {
+      continue;
+    }
+    protect(ir, file);
+    let parsed: unknown;
+    try {
+      parsed = await readTomlIfExists(file);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      pushParseFinding(ir, {
+        id: "invalid-toml",
+        severity: "error",
+        path: file,
+        message: `Codex agent is not valid TOML: ${message}`,
+      });
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object") {
+      continue;
+    }
+    const raw = parsed as Record<string, unknown>;
+    const name = asString(raw.name) ?? path.basename(file, ".toml");
+    const description = asString(raw.description);
+    ir.agents.push({
+      source: { path: file, scope },
+      name,
+      body: asString(raw.developer_instructions) ?? asString(raw.instructions) ?? "",
+      frontmatter: raw,
+      ...(description ? { description } : {}),
+    });
+  }
+}
+
+async function collectCodexRules(ir: ProjectIR, rulesDir: string, _scope: "repo" | "global"): Promise<void> {
+  for (const file of await listFilesBySuffix(rulesDir, [".rules"])) {
+    protect(ir, file);
+    const text = (await readTextIfExists(file)) ?? "";
+    for (const rule of parseCodexPrefixRules(text)) {
+      const rendered = rule.pattern.map((token) => (Array.isArray(token) ? token.join("|") : token)).join(" ");
+      if (rule.decision === "forbidden") {
+        ir.permissions.deny.push(`Bash(${rendered})`);
+      } else if (rule.decision === "prompt") {
+        ir.permissions.ask.push(`Bash(${rendered})`);
+      } else {
+        ir.permissions.allow.push(`Bash(${rendered})`);
+      }
+    }
+    ir.unconverted.push({
+      id: "codex-exec-rules",
+      path: file,
+      message: `Codex execpolicy rules in ${path.basename(file)} were imported as permission guidance.`,
+      hint: "Review generated target permissions; Codex prefix rules are not identical to every harness.",
+    });
   }
 }

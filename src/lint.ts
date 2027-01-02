@@ -349,6 +349,9 @@ async function toolNameFindingsForFile(
 function toolNameFindings(filePath: string, text: string, targets: Array<TargetId | string>): LintFinding[] {
   const grouped = new Map<string, { line: number; tool: string; targets: string[]; rewrite?: string }>();
   for (const hit of findToolNameHits(text, targets)) {
+    if (isGeneratedGuidanceHit(text, hit.line)) {
+      continue;
+    }
     const key = `${hit.line}:${hit.tool}`;
     const current = grouped.get(key) ?? { line: hit.line, tool: hit.tool, targets: [] };
     if (!current.targets.includes(hit.target)) {
@@ -371,6 +374,19 @@ function toolNameFindings(filePath: string, text: string, targets: Array<TargetI
       ? `Safe rewrite: ${group.rewrite}. Re-run plan/migrate with --rewrite-tools to preview a dry-run diff before writing target files.`
       : "No safe automatic rewrite; review the reference manually.",
   }));
+}
+
+function isGeneratedGuidanceHit(text: string, line: number): boolean {
+  const lines = text.split(/\r?\n/);
+  let section = "";
+  for (let index = 0; index < line && index < lines.length; index += 1) {
+    const heading = lines[index]?.match(/^##\s+(.+)$/);
+    if (heading?.[1]) {
+      section = heading[1].trim().toLowerCase();
+    }
+  }
+  const current = lines[line - 1] ?? "";
+  return section === "permissions" || section === "subagents" || /^Tools:\s*/i.test(current);
 }
 
 function secretFindings(filePath: string, text: string): LintFinding[] {

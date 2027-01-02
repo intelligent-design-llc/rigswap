@@ -59,6 +59,8 @@ export function emptyIr(root: string, homeDir: string, scope: Scope): ProjectIR 
     agents: [],
     mcpServers: [],
     permissions: { allow: [], ask: [], deny: [] },
+    repoPermissions: { allow: [], ask: [], deny: [] },
+    globalPermissions: { allow: [], ask: [], deny: [] },
     hooks: [],
     env: {},
     artifacts: [],

@@ -39,6 +39,7 @@ export interface HarnessCommandOptions {
   offline?: boolean;
   workspace?: Workspace;
   rewriteTools?: boolean;
+  force?: boolean;
 }
 
 export async function syncHarness(
@@ -76,6 +77,7 @@ export async function syncHarness(
   const migrated = await migratePlan(plan, {
     dryRun: Boolean(options.dryRun),
     skipGitignore: workspace.global,
+    force: Boolean(options.force),
   });
   if (!options.dryRun) {
     const nextFiles = plan.files.map((file) => ({ path: file.path, content: file.content }));

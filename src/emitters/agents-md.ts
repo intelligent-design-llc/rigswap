@@ -45,12 +45,13 @@ export function emitAgentsMd(ir: ProjectIR): AgentsMdEmission {
       permissions: ir.permissions,
       agents: ir.agents.filter((agent) => agent.source.scope === "repo"),
     });
-    files.push(planned(ir.root, "AGENTS.md", content, "exact", "CLAUDE.md", "Canonical portable instructions"));
+    const sourceLabel = rootInstructions[0]?.relativePath ?? "project instructions";
+    files.push(planned(ir.root, "AGENTS.md", content, "exact", sourceLabel, "Canonical portable instructions"));
     items.push({
-      source: rootInstructions[0]?.relativePath ?? ".claude/rules",
+      source: sourceLabel,
       destination: "AGENTS.md",
       fidelity: rootRules.length > 0 ? "partial" : "exact",
-      notes: "CLAUDE.md is left untouched. AGENTS.md is the portable copy.",
+      notes: `${sourceLabel} is left untouched. AGENTS.md is the portable copy.`,
     });
   }
 
@@ -108,7 +109,13 @@ export function emitAgentsMd(ir: ProjectIR): AgentsMdEmission {
   }
 
   for (const doc of globalInstructions) {
-    const content = renderAgentsMd({ title: "User instructions", instructions: [doc], rules: [] });
+    const content = renderAgentsMd({
+      title: "User instructions",
+      instructions: [doc],
+      rules: [],
+      permissions: ir.globalPermissions ?? ir.permissions,
+      agents: ir.agents.filter((agent) => agent.source.scope === "global"),
+    });
     files.push({
       path: "~/.config/opencode/AGENTS.md",
       absolutePath: path.join(ir.homeDir, ".config", "opencode", "AGENTS.md"),

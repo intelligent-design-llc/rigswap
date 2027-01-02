@@ -29,6 +29,59 @@ export async function readTextIfExists(filePath: string): Promise<string | undef
   return normalizeText(await readFile(filePath, "utf8"));
 }
 
+export async function readBytesIfExists(filePath: string): Promise<Buffer | undefined> {
+  if (!(await pathExists(filePath))) {
+    return undefined;
+  }
+  return readFile(filePath);
+}
+
+const BINARY_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".ico",
+  ".pdf",
+  ".zip",
+  ".gz",
+  ".wasm",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".otf",
+  ".mp3",
+  ".mp4",
+  ".bin",
+]);
+
+export function isBinaryPath(filePath: string): boolean {
+  return BINARY_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
+
+export function isBinaryBuffer(buffer: Buffer): boolean {
+  if (buffer.includes(0)) {
+    return true;
+  }
+  const decoded = buffer.toString("utf8");
+  return Buffer.from(decoded, "utf8").compare(buffer) !== 0;
+}
+
+export async function readSkillAsset(
+  filePath: string,
+): Promise<{ encoding: "utf8" | "binary"; content: string }> {
+  const bytes = await readFile(filePath);
+  if (isBinaryPath(filePath) || isBinaryBuffer(bytes)) {
+    return { encoding: "binary", content: bytes.toString("base64") };
+  }
+  return { encoding: "utf8", content: normalizeText(bytes.toString("utf8")) };
+}
+
+export function plannedFileBytes(file: { encoding: "utf8" | "binary"; content: string }): Buffer {
+  return file.encoding === "binary" ? Buffer.from(file.content, "base64") : Buffer.from(normalizeText(file.content), "utf8");
+}
+
 export function normalizeText(text: string): string {
   return text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
@@ -51,6 +104,26 @@ export async function writeText(filePath: string, content: string, mode?: number
   if (mode !== undefined) {
     await chmod(filePath, mode);
   }
+}
+
+export async function writeBytes(filePath: string, content: Buffer, mode?: number): Promise<void> {
+  await ensureDir(path.dirname(filePath));
+  await writeFile(filePath, content);
+  if (mode !== undefined) {
+    await chmod(filePath, mode);
+  }
+}
+
+export async function writePlannedFile(
+  filePath: string,
+  file: { encoding: "utf8" | "binary"; content: string },
+  mode?: number,
+): Promise<void> {
+  if (file.encoding === "binary") {
+    await writeBytes(filePath, Buffer.from(file.content, "base64"), mode);
+    return;
+  }
+  await writeText(filePath, file.content, mode);
 }
 
 export async function missingAncestors(root: string, targetPath: string): Promise<string[]> {
@@ -129,7 +202,7 @@ export async function listFilesBySuffix(dirPath: string, suffixes: string[]): Pr
   return files.sort();
 }
 
-export function sha256(content: string): string {
+export function sha256(content: string | Buffer): string {
   return createHash("sha256").update(content).digest("hex");
 }
 

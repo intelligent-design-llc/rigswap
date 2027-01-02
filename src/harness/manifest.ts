@@ -67,6 +67,8 @@ export interface HarnessSkill {
   dirName: string;
   description?: string;
   body: string;
+  assets?: string[];
+  sourceDir?: string;
 }
 
 export interface HarnessCommand {
@@ -90,6 +92,7 @@ export interface HarnessMcpServer {
   env?: Record<string, string>;
   url?: string;
   headers?: Record<string, string>;
+  disabled?: boolean;
 }
 
 export interface HarnessHook {
@@ -254,12 +257,17 @@ export function irFromManifest(
       usedGlobsKey: false,
     })),
     skills: manifest.skills.map((skill) => ({
-      source,
+      source: {
+        path: skill.sourceDir
+          ? path.join(path.isAbsolute(skill.sourceDir) ? skill.sourceDir : path.join(root, skill.sourceDir), "SKILL.md")
+          : sourcePath,
+        scope: "repo" as const,
+      },
       name: skill.name,
       dirName: skill.dirName,
       body: skill.body,
       frontmatter: skill.description ? { name: skill.name, description: skill.description } : { name: skill.name },
-      assets: [],
+      assets: skill.assets ?? [],
       ...(skill.description ? { description: skill.description } : {}),
     })),
     commands: manifest.commands.map((command) => ({
@@ -361,6 +369,7 @@ function sanitizeMcp(server: McpServer): HarnessMcpServer {
   if (Object.keys(env).length > 0) result.env = env;
   if (server.url) result.url = sanitizeSecret(server.id, "url", server.url);
   if (Object.keys(headers).length > 0) result.headers = headers;
+  if (server.disabled) result.disabled = true;
   return result;
 }
 
@@ -395,6 +404,7 @@ function mcpFromHarness(
   };
   if (server.command) mcp.command = server.command;
   if (server.url) mcp.url = server.url;
+  if (server.disabled) mcp.disabled = true;
   return mcp;
 }
 
@@ -409,6 +419,10 @@ function skillFromDoc(skill: SkillDoc): HarnessSkill {
     body: skill.body,
   };
   if (skill.description) result.description = skill.description;
+  if (skill.assets.length > 0) result.assets = [...skill.assets];
+  if (path.basename(skill.source.path) === "SKILL.md") {
+    result.sourceDir = path.dirname(skill.source.path);
+  }
   return result;
 }
 
@@ -471,6 +485,10 @@ function parseSkill(value: unknown): HarnessSkill {
   };
   const description = asString(raw.description);
   if (description) skill.description = description;
+  const assets = asStringArray(raw.assets);
+  if (assets.length > 0) skill.assets = assets;
+  const sourceDir = asString(raw.sourceDir);
+  if (sourceDir) skill.sourceDir = sourceDir;
   return skill;
 }
 

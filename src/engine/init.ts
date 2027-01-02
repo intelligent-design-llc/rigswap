@@ -42,12 +42,17 @@ export async function initHarness(targetPath: string, options: InitOptions = {})
   if ((await pathExists(manifestPath)) && !options.force) {
     throw new Error(`${workspace.manifestLabel} already exists. Re-run with --force to overwrite.`);
   }
+  const scanRoot = workspace.global ? workspace.homeDir : root;
   const scan = await scanProject(
-    workspace.global ? workspace.homeDir : root,
+    scanRoot,
     workspace.global ? "global" : (options.scope ?? "repo"),
     workspace.homeDir,
     options.from ?? "auto",
   );
+  const parseErrors = scan.findings.filter((finding) => finding.severity === "error" && (finding.id === "invalid-json" || finding.id === "invalid-toml"));
+  if (parseErrors.length > 0) {
+    throw new Error(parseErrors.map((finding) => `${finding.path}: ${finding.message}`).join("\n"));
+  }
   const preset = options.preset ?? "portable-all";
   const backend = options.backend ?? "llama-swap";
   const targets = resolveTargets(preset, options.target);

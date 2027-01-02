@@ -2,10 +2,12 @@ import path from "node:path";
 import { readdir } from "node:fs/promises";
 import {
   pathExists,
+  readBytesIfExists,
   readTextIfExists,
   removeEmptyDir,
   removeIfExists,
   sha256,
+  writeBytes,
   writeText,
 } from "../fsutil.js";
 import { MANIFEST_FILENAME } from "../harness/manifest.js";
@@ -46,8 +48,8 @@ export async function rollbackMigration(root: string, backupId?: string, homeDir
       continue;
     }
     const target = resolveRollbackTarget(resolved, file.path, resolvedHome);
-    const current = await readTextIfExists(target);
-    if (current !== undefined && sha256(current) !== file.generatedHash) {
+    const current = await readBytesIfExists(target);
+    if (current !== undefined && sha256(current) !== file.generatedHash && sha256(normalizeMaybe(current)) !== file.generatedHash) {
       drifted.push(file.path);
     }
   }
@@ -65,11 +67,11 @@ export async function rollbackMigration(root: string, backupId?: string, homeDir
         path.resolve(backupRoot, file.backupPath),
         `rollback backup ${file.backupPath}`,
       );
-      const previous = await readTextIfExists(backupFile);
+      const previous = await readBytesIfExists(backupFile);
       if (previous === undefined) {
         throw new Error(`Backup ${id} is missing ${file.backupPath}.`);
       }
-      await writeText(target, previous);
+      await writeBytes(target, previous);
       restored.push(file.path);
     } else {
       await removeIfExists(target);
@@ -101,6 +103,9 @@ export async function rollbackAll(
   options: { removeManifest?: boolean; manifestPath?: string; homeDir?: string; force?: boolean } = {},
 ): Promise<RollbackAllResult> {
   const resolved = path.resolve(root);
+  if (!options.force) {
+    await assertRollbackAllSafe(resolved, options.homeDir);
+  }
   const backups: RollbackResult[] = [];
   while (await latestBackupId(resolved)) {
     backups.push(await rollbackMigration(resolved, undefined, options.homeDir, Boolean(options.force)));
@@ -179,6 +184,57 @@ async function pruneRigswapState(root: string): Promise<void> {
     const leftovers = await readdir(stateDir);
     if (leftovers.length === 0) {
       await removeIfExists(stateDir);
+    }
+  }
+}
+
+function normalizeMaybe(content: Buffer): string {
+  return content.toString("utf8").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
+async function assertRollbackAllSafe(root: string, homeDir?: string): Promise<void> {
+  const backupsDir = path.join(root, STATE_DIR, "backups");
+  if (!(await pathExists(backupsDir))) {
+    return;
+  }
+  const ids = (await readdir(backupsDir, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+    .reverse();
+  const virtual = new Map<string, Buffer | undefined>();
+  for (const id of ids) {
+    const backupRoot = path.join(backupsDir, id);
+    const manifestText = await readTextIfExists(path.join(backupRoot, "manifest.json"));
+    if (!manifestText) {
+      throw new Error(`Backup ${id} is missing manifest.json.`);
+    }
+    const manifest = JSON.parse(manifestText) as BackupManifest;
+    const resolvedHome = homeDir ?? manifest.homeDir;
+    const drifted: string[] = [];
+    for (const file of manifest.files) {
+      if (!file.generatedHash) {
+        continue;
+      }
+      const target = resolveRollbackTarget(root, file.path, resolvedHome);
+      const current = virtual.has(target) ? virtual.get(target) : await readBytesIfExists(target);
+      if (current !== undefined && sha256(current) !== file.generatedHash && sha256(normalizeMaybe(current)) !== file.generatedHash) {
+        drifted.push(file.path);
+      }
+    }
+    if (drifted.length > 0) {
+      throw new Error(
+        `Refusing rollback because generated files were edited after migration: ${drifted.join(", ")}. Re-run with --force to discard those edits. The backup was kept.`,
+      );
+    }
+    for (const file of [...manifest.files].reverse()) {
+      const target = resolveRollbackTarget(root, file.path, resolvedHome);
+      if (file.existed && file.backupPath) {
+        const backupFile = path.join(backupRoot, file.backupPath);
+        virtual.set(target, await readBytesIfExists(backupFile));
+      } else {
+        virtual.set(target, undefined);
+      }
     }
   }
 }

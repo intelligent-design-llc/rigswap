@@ -199,7 +199,7 @@ describe("v0.8.1 Codex AGENTS.md commands", () => {
 
 describe("v0.8.1 version", () => {
   it("reports 0.8.1", () => {
-    expect(VERSION).toBe("0.8.3");
+    expect(VERSION).toBe("0.8.4");
   });
 });
 

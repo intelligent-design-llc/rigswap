@@ -258,7 +258,7 @@ describe("v0.8.0 instruction-file coexistence", () => {
 
 describe("v0.8.0 CLI and version", () => {
   it("reports the new version and scan --json includes tool and coexistence fields", async () => {
-    expect(VERSION).toBe("0.8.3");
+    expect(VERSION).toBe("0.8.4");
     const root = await writeClaudeSkillRepo("Use AskUserQuestion.\n");
     await writeFile(path.join(root, "AGENTS.md"), "# Portable\n");
     const result = await capture(["scan", root, "--json", "--target", "codex"]);
