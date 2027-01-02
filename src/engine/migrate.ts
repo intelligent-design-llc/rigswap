@@ -9,6 +9,7 @@ import {
   writeText,
 } from "../fsutil.js";
 import { assertPathInsideRoot } from "../pathsafety.js";
+import { targetCollidesWithProtected } from "../samefile.js";
 import type { BackupManifest, MigrationPlan, RunManifest } from "../types.js";
 import { STATE_DIR, VERSION } from "../version.js";
 import { diffPlan } from "./diff.js";
@@ -55,6 +56,9 @@ export async function migratePlan(
   const createdDirs = new Set<string>();
   for (const file of plan.files) {
     const absolutePath = assertPathInsideRoot(plan.root, file.absolutePath, `write target ${file.path}`);
+    if (plan.protectedPaths && (await targetCollidesWithProtected(absolutePath, plan.protectedPaths))) {
+      continue;
+    }
     const current = await readTextIfExists(absolutePath);
     if (current === file.content) {
       continue;

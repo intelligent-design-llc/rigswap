@@ -260,6 +260,7 @@ export interface MigrationPlan {
   opencodeVersionNote?: string;
   sources?: SourceId[];
   skippedSourceFiles?: string[];
+  protectedPaths?: string[];
 }
 
 export interface ScanResult {

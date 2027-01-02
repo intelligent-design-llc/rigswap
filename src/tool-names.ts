@@ -446,11 +446,11 @@ export function rewriteToolNames(
       continue;
     }
     seen.add(key);
-    const replacement = replacementFor(hit);
-    if (!replacement) {
+    const edit = naturalEdit(next, hit);
+    if (!edit) {
       continue;
     }
-    next = `${next.slice(0, hit.index)}${replacement}${next.slice(hit.index + hit.length)}`;
+    next = `${next.slice(0, edit.start)}${edit.replacement}${next.slice(edit.end)}`;
     rewritten += 1;
   }
   return {
@@ -520,14 +520,89 @@ function rewriteFor(entry: ToolNameEntry, token: string, harness: ToolHarnessId)
   return entry.maps[harness];
 }
 
-function replacementFor(hit: ToolNameHit): string | undefined {
+function naturalEdit(
+  text: string,
+  hit: ToolNameHit,
+): { start: number; end: number; replacement: string } | undefined {
   if (!hit.rewrite) {
     return undefined;
   }
-  if (hit.target === "agents-md" || !hit.rewrite.equivalent) {
-    return hit.rewrite.neutral;
+  const useEquivalent = Boolean(hit.rewrite.equivalent) && hit.target !== "agents-md";
+  if (useEquivalent && hit.rewrite.equivalent) {
+    return { start: hit.index, end: hit.index + hit.length, replacement: hit.rewrite.equivalent };
   }
-  return hit.rewrite.equivalent;
+
+  const forms = phraseForms(hit.rewrite.neutral);
+  const before = text.slice(0, hit.index);
+  const lineStart = before.lastIndexOf("\n") + 1;
+  const lineBefore = before.slice(lineStart);
+  const after = text.slice(hit.index + hit.length);
+  const backticked = lineBefore.endsWith("`") && after.startsWith("`");
+
+  const verbMatch = lineBefore.match(/\b(use|call|invoke|run)\s+(?:the\s+)?$/i);
+  if (verbMatch && verbMatch.index !== undefined) {
+    return {
+      start: lineStart + verbMatch.index,
+      end: hit.index + hit.length,
+      replacement: forms.imperative,
+    };
+  }
+
+  const prepMatch = lineBefore.match(/\b(with|via|using)\s+$/i);
+  if (prepMatch && prepMatch.index !== undefined) {
+    return {
+      start: lineStart + prepMatch.index,
+      end: hit.index + hit.length,
+      replacement: `by ${forms.gerund}`,
+    };
+  }
+
+  if (backticked) {
+    return { start: hit.index, end: hit.index + hit.length, replacement: forms.noun };
+  }
+
+  const sentenceStart = lineBefore.trim() === "" || /[.!?]\s+$/.test(lineBefore);
+  if (sentenceStart) {
+    return { start: hit.index, end: hit.index + hit.length, replacement: forms.imperative };
+  }
+
+  if (/\b(ask|asking)\b/i.test(lineBefore) && /ask/i.test(forms.neutral)) {
+    return undefined;
+  }
+
+  return { start: hit.index, end: hit.index + hit.length, replacement: forms.neutral };
+}
+
+function phraseForms(neutral: string): { neutral: string; imperative: string; gerund: string; noun: string } {
+  const imperative = neutral.charAt(0).toUpperCase() + neutral.slice(1);
+  const gerund = gerundFor(neutral);
+  return { neutral, imperative, gerund, noun: neutral };
+}
+
+function gerundFor(neutral: string): string {
+  const [verb, ...rest] = neutral.split(" ");
+  if (!verb) {
+    return neutral;
+  }
+  const irregular: Record<string, string> = {
+    ask: "asking",
+    update: "updating",
+    spawn: "spawning",
+    fetch: "fetching",
+    search: "searching",
+    load: "loading",
+    run: "running",
+    edit: "editing",
+    enter: "entering",
+    present: "presenting",
+    read: "reading",
+    write: "writing",
+    find: "finding",
+    use: "using",
+    inspect: "inspecting",
+  };
+  const gerundVerb = irregular[verb] ?? (verb.endsWith("e") ? `${verb.slice(0, -1)}ing` : `${verb}ing`);
+  return [gerundVerb, ...rest].join(" ");
 }
 
 function isNativeName(token: string, harness: ToolHarnessId): boolean {
