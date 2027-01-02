@@ -7,7 +7,7 @@ import { codexPrefixMatches, parseCodexPrefixRules } from "../src/codex-rules.js
 import { pathExists } from "../src/fsutil.js";
 import { rewriteToolNames } from "../src/tool-names.js";
 import { VERSION } from "../src/version.js";
-import { cleanupDir } from "./helpers.js";
+import { cleanupDir, packageVersion } from "./helpers.js";
 
 const dirs: string[] = [];
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0x01, 0x02]);
@@ -388,8 +388,8 @@ describe("v0.8.5 QA repros", () => {
     expect(`${opencode}\n${agents}\n${planned.stdout}`).toMatch(/rm|deny|disabled|docs/i);
   });
 
-  it("reports version 0.8.5", () => {
-    expect(VERSION).toBe("0.8.5");
+  it("reports version 0.8.5", async () => {
+    expect(VERSION).toBe(await packageVersion());
   });
 });
 

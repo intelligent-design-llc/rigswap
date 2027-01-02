@@ -164,6 +164,16 @@ export function enforcementFindings(results: EnforcementResult[]): Array<{
 }
 
 function classifyOpenCode(rule: PermissionRule): EnforcementResult {
+  if ((rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") && rule.pattern && (rule.pattern.startsWith("~/") || rule.pattern.startsWith("/") || rule.pattern.startsWith("//"))) {
+    return {
+      rule: rule.raw,
+      effect: rule.effect,
+      target: "opencode",
+      status: "UNENFORCED",
+      unblocked: sampleCommands(rule),
+      note: "OpenCode checks worktree-relative paths, so home or absolute path rules do not match the emitted resource.",
+    };
+  }
   const mapped = mapOpenCodeRule(rule);
   const samples = sampleCommands(rule);
   const mismatches = samples.filter((sample) => {
@@ -273,7 +283,11 @@ function ruleMatchesSample(rule: PermissionRule, sample: string): boolean {
 
 function sampleCommands(rule: PermissionRule): string[] {
   if (rule.tool !== "Bash") {
-    return rule.pattern ? [rule.pattern.replace(/^\.\//, ""), "nested/.env", "/etc/shadow"] : ["sample"];
+    if (!rule.pattern) {
+      return ["sample"];
+    }
+    const relative = rule.pattern.replace(/^\.\//, "");
+    return [relative, relative.replace(/\*\*$/, "nested/file"), "nested/.env", "/etc/shadow", "../.ssh/id_rsa"];
   }
   const base = (rule.pattern ?? "*").replace(/:\*$/, "").replace(/\*$/, "").trim() || "command";
   return [
@@ -299,7 +313,11 @@ function openCodeResource(rule: PermissionRule): string {
   if (!rule.pattern) {
     return "*";
   }
-  return rule.pattern.endsWith(":*") ? `${rule.pattern.slice(0, -2)} *` : rule.pattern.replace(/^\.\//, "");
+  const normalized = rule.pattern.endsWith(":*") ? `${rule.pattern.slice(0, -2)} *` : rule.pattern;
+  if (rule.tool === "Read" || rule.tool === "Edit" || rule.tool === "Write") {
+    return normalized.replace(/^\.\//, "");
+  }
+  return normalized;
 }
 
 function globMatch(pattern: string, value: string, options: { trailingBare: boolean }): boolean {

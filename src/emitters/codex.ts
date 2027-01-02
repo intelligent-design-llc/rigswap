@@ -50,8 +50,13 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     "",
   ].join("\n");
 
+  const mcpSource = ir.mcpServers[0]?.source.path
+    ? path.relative(ir.root, ir.mcpServers[0].source.path).split(path.sep).join("/") || ".mcp.json"
+    : ir.sources?.includes("cursor")
+      ? ".cursor/mcp.json"
+      : ".mcp.json";
   items.push({
-    source: ".mcp.json",
+    source: mcpSource,
     destination: ".codex/config.toml",
     fidelity: ir.mcpServers.length > 0 ? "exact" : "partial",
     notes: "MCP entries and LiteLLM provider block. Instructions live in AGENTS.md.",
@@ -122,7 +127,7 @@ export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<
     content: `${header}${stringifyToml(tomlDoc)}\n`,
     encoding: "utf8",
     fidelity: "partial",
-    source: ".mcp.json",
+    source: mcpSource,
     target: "codex",
     reason: "Codex MCP servers and OpenAI-compatible provider",
   });
@@ -454,6 +459,9 @@ function reconcileCodexPermissions(merged: Record<string, unknown>, existing: Re
     const active = isPlainObject(permissions[profileName]) ? permissions[profileName] : {};
     const rigswap = isPlainObject(permissions.rigswap) ? permissions.rigswap : {};
     permissions[profileName] = mergeProfile(active, rigswap);
+    if (profileName !== "rigswap") {
+      delete permissions.rigswap;
+    }
     merged.permissions = permissions;
     merged.default_permissions = profileName;
   }
@@ -463,11 +471,38 @@ function reconcileCodexPermissions(merged: Record<string, unknown>, existing: Re
 }
 
 function mergeProfile(active: Record<string, unknown>, rigswap: Record<string, unknown>): Record<string, unknown> {
-  const filesystem = {
-    ...(isPlainObject(active.filesystem) ? active.filesystem : {}),
-    ...(isPlainObject(rigswap.filesystem) ? rigswap.filesystem : {}),
+  const filesystem = mergeFilesystem(
+    isPlainObject(active.filesystem) ? active.filesystem : {},
+    isPlainObject(rigswap.filesystem) ? rigswap.filesystem : {},
+  );
+  return {
+    ...rigswap,
+    ...active,
+    ...(typeof active.description === "string" ? { description: active.description } : {}),
+    filesystem,
   };
-  return { ...active, ...rigswap, filesystem };
+}
+
+function mergeFilesystem(active: Record<string, unknown>, generated: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...active };
+  for (const [key, value] of Object.entries(generated)) {
+    const current = result[key];
+    if (isPlainObject(current) && isPlainObject(value)) {
+      result[key] = mergeFilesystem(current, value);
+      continue;
+    }
+    if (current === "deny") {
+      continue;
+    }
+    if (current === undefined) {
+      result[key] = value;
+      continue;
+    }
+    if (value === "deny") {
+      result[key] = "deny";
+    }
+  }
+  return result;
 }
 
 function isManagedCodexKey(key: string): boolean {

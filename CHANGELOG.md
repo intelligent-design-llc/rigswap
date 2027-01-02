@@ -8,6 +8,8 @@
 - Write Codex deny rules for `--global`, keep disabled MCP servers disabled, and refuse malformed permission field types.
 - Check for edited outputs before creating a backup, ignore incomplete backups during rollback, and let rollback proceed when files still match the latest recorded write.
 - Exit non-zero from `watch --once` when sync refuses, and refuse an empty project directory.
+- Deep-merge Codex filesystem profiles so existing user denies stay in place, emit OpenCode path rules as worktree-relative paths, and report user-level Codex sandbox conflicts.
+- Make `verify` report permission enforcement after a plain migrate, accept `plan --strict`, and keep backticked tool-name rewrites grammatical.
 
 ## 0.8.4
 

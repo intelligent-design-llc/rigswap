@@ -128,6 +128,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--resolved", "print the resolved rigswap.yaml after extends")
     .option("--offline", "resolve extends from local files and cache only")
     .option("--rewrite-tools", "rewrite harness-specific tool names in planned target files")
+    .option("--strict", "exit 3 when any deny rule is PARTIAL or UNENFORCED")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
       if (flags.resolved) {
@@ -144,7 +145,9 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write(formatPlan(plan));
         process.stdout.write("\n");
         process.stdout.write(formatDiffs(diffs));
+        writeEnforcement(plan.enforcement, false);
       }
+      applyStrictEnforcement(plan.enforcement, Boolean(flags.strict));
     });
 
   program

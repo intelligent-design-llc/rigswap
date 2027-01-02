@@ -146,7 +146,7 @@ export async function verifyProject(
   findings.push(...(await findInstructionCoexistence(resolved)));
   findings.push(...(await verifyGeneratedToolNames(resolved, managed)));
   findings.push(...(await verifyCodexPermissionCarryover(resolved)));
-  const enforcement = await verifyPermissionEnforcement(workspace.manifestPath, resolved, Boolean(options.offline));
+  const enforcement = await verifyPermissionEnforcement(workspace, resolved, Boolean(options.offline));
   findings.push(...enforcementFindings(enforcement));
 
   const ok = findings.every((finding) => finding.severity !== "error");
@@ -165,20 +165,58 @@ export async function verifyProject(
 }
 
 async function verifyPermissionEnforcement(
-  manifestPath: string,
+  workspace: Workspace,
   root: string,
   offline: boolean,
 ): Promise<ReturnType<typeof classifyRule>[]> {
-  const manifestText = await readTextIfExists(manifestPath);
-  if (!manifestText) {
+  const manifestText = await readTextIfExists(workspace.manifestPath);
+  if (manifestText) {
+    try {
+      const loaded = await loadHarness(workspace.manifestPath, { root, ...(offline ? { offline: true } : {}) });
+      const targets = loaded.resolved.targets.filter(
+        (target): target is "opencode" | "codex" | "cursor" => target === "opencode" || target === "codex" || target === "cursor",
+      );
+      return permissionRules(loaded.resolved.permissions).flatMap((rule) => targets.map((target) => classifyRule(rule, target)));
+    } catch {
+      return [];
+    }
+  }
+  const runManifestText = await readTextIfExists(path.join(root, STATE_DIR, "manifest.json"));
+  if (runManifestText) {
+    try {
+      const runManifest = JSON.parse(runManifestText) as {
+        enforcement?: Array<{ rule: string; effect?: string; target: string; status: string; note: string; unblocked: string[] }>;
+      };
+      if (Array.isArray(runManifest.enforcement) && runManifest.enforcement.length > 0) {
+        return runManifest.enforcement.map((item) => ({
+          rule: item.rule,
+          effect: item.effect === "allow" || item.effect === "ask" || item.effect === "deny" ? item.effect : "deny",
+          target: item.target as "opencode" | "codex" | "cursor",
+          status: item.status as "ENFORCED" | "PARTIAL" | "UNENFORCED",
+          unblocked: item.unblocked ?? [],
+          note: item.note,
+        }));
+      }
+    } catch {
+      // Fall through to source settings.
+    }
+  }
+  const settingsText = await readTextIfExists(path.join(root, ".claude", "settings.json"));
+  if (!settingsText) {
     return [];
   }
   try {
-    const loaded = await loadHarness(manifestPath, { root, ...(offline ? { offline: true } : {}) });
-    const targets = loaded.resolved.targets.filter(
-      (target): target is "opencode" | "codex" | "cursor" => target === "opencode" || target === "codex" || target === "cursor",
-    );
-    return permissionRules(loaded.resolved.permissions).flatMap((rule) => targets.map((target) => classifyRule(rule, target)));
+    const parsed = JSON.parse(settingsText) as { permissions?: { allow?: unknown; ask?: unknown; deny?: unknown } };
+    const permissions = {
+      allow: Array.isArray(parsed.permissions?.allow) ? parsed.permissions.allow.filter((item): item is string => typeof item === "string") : [],
+      ask: Array.isArray(parsed.permissions?.ask) ? parsed.permissions.ask.filter((item): item is string => typeof item === "string") : [],
+      deny: Array.isArray(parsed.permissions?.deny) ? parsed.permissions.deny.filter((item): item is string => typeof item === "string") : [],
+    };
+    const targets: Array<"opencode" | "codex" | "cursor"> = [];
+    if (await pathExists(path.join(root, "opencode.json"))) targets.push("opencode");
+    if (await pathExists(path.join(root, ".codex", "config.toml"))) targets.push("codex");
+    if (await pathExists(path.join(root, ".cursor", "cli.json"))) targets.push("cursor");
+    return permissionRules(permissions).flatMap((rule) => targets.map((target) => classifyRule(rule, target)));
   } catch {
     return [];
   }

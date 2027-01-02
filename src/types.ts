@@ -300,6 +300,8 @@ export interface RunManifest {
   lastBackupId?: string;
   files: Record<string, string>;
   updatedAt: string;
+  enforcement?: Array<{ rule: string; effect?: string; target: string; status: string; note: string; unblocked: string[] }>;
+  targets?: string[];
 }
 
 export interface CliOptions {

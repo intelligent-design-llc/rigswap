@@ -10,7 +10,7 @@ import { scanProject } from "../src/engine/scan.js";
 import { verifyProject } from "../src/engine/verify.js";
 import { rewriteToolNames } from "../src/tool-names.js";
 import { VERSION } from "../src/version.js";
-import { cleanupDir, copyFixture } from "./helpers.js";
+import { cleanupDir, copyFixture, packageVersion } from "./helpers.js";
 
 const dirs: string[] = [];
 
@@ -198,8 +198,8 @@ describe("v0.8.1 Codex AGENTS.md commands", () => {
 });
 
 describe("v0.8.1 version", () => {
-  it("reports 0.8.1", () => {
-    expect(VERSION).toBe("0.8.5");
+  it("reports 0.8.1", async () => {
+    expect(VERSION).toBe(await packageVersion());
   });
 });
 

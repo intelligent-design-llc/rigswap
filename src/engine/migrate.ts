@@ -135,6 +135,8 @@ async function writeRunManifest(plan: MigrationPlan, backupId: string): Promise<
     lastBackupId: backupId,
     files,
     updatedAt: new Date().toISOString(),
+    ...(plan.enforcement ? { enforcement: plan.enforcement } : {}),
+    targets: plan.targets,
   };
   await writeText(
     path.join(plan.root, STATE_DIR, "manifest.json"),

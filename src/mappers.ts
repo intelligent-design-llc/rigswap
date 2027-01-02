@@ -298,9 +298,17 @@ export function mapPermissionRule(
   const parsed = parseClaudeToolSpec(trimmed);
   return {
     action: mapToolAction(parsed.tool, version),
-    resource: parsed.specifier || "*",
+    resource: openCodeResource(parsed.tool, parsed.specifier),
     effect,
   };
+}
+
+export function openCodeResource(tool: string, specifier: string | undefined): string {
+  const value = specifier || "*";
+  if (tool === "Read" || tool === "Edit" || tool === "Write" || tool === "MultiEdit" || tool === "read" || tool === "edit" || tool === "write") {
+    return value.replace(/^\.\//, "");
+  }
+  return value;
 }
 
 export function mapToolAction(tool: string, version: OpenCodeVersion = "v2"): string {
@@ -356,7 +364,7 @@ export function mapAgentToolsToPermissions(
     const spec = parseClaudeToolSpec(tool);
     return {
       action: mapToolAction(spec.tool, version),
-      resource: spec.specifier || "*",
+      resource: openCodeResource(spec.tool, spec.specifier),
       effect: "allow" as const,
     };
   });

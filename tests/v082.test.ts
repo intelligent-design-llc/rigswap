@@ -9,7 +9,7 @@ import { verifyProject } from "../src/engine/verify.js";
 import { resolveHarnessManifest } from "../src/harness/extends.js";
 import { rewriteToolNames } from "../src/tool-names.js";
 import { VERSION } from "../src/version.js";
-import { cleanupDir, copyFixture } from "./helpers.js";
+import { cleanupDir, copyFixture, packageVersion } from "./helpers.js";
 import { pathExists } from "../src/fsutil.js";
 
 const dirs: string[] = [];
@@ -199,8 +199,8 @@ describe("v0.8.2 verify, extends, Codex skills, and CLI polish", () => {
     expect(result.code).toBe(2);
   });
 
-  it("reports version 0.8.2", () => {
-    expect(VERSION).toBe("0.8.5");
+  it("reports version 0.8.2", async () => {
+    expect(VERSION).toBe(await packageVersion());
   });
 });
 

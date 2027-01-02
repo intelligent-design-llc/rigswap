@@ -25,6 +25,7 @@ import { emitZed } from "../emitters/zed.js";
 import { resolveBackend } from "../mappers.js";
 import { detectOpenCodeVersion } from "../opencode-version.js";
 import { readTextIfExists } from "../fsutil.js";
+import { parse as parseToml } from "smol-toml";
 import { lintProject, scoreCompatibility } from "../lint.js";
 import { mergeUnmanagedAgentsMd } from "../managed.js";
 import { collectSourcePaths } from "../parsers/merge.js";
@@ -157,11 +158,32 @@ export async function planMigration(
   const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
   const findings = await retargetToolFindings(scan, targets);
   findings.push(...targetFidelityFindings(scan, targets, plannedFiles));
-  const enforcement = permissionRules(scan.ir.permissions).flatMap((rule) =>
+  let enforcement = permissionRules(scan.ir.permissions).flatMap((rule) =>
     targets
       .filter((target): target is "opencode" | "codex" | "cursor" => target === "opencode" || target === "codex" || target === "cursor")
       .map((target) => classifyRule(rule, target)),
   );
+  if (targets.includes("codex") && scan.ir.scope !== "global") {
+    const userCodex = await readUserCodexConflicts(scan.ir.homeDir);
+    if (userCodex) {
+      findings.push({
+        id: "codex-user-sandbox-conflict",
+        severity: "warning",
+        path: userCodex.path,
+        message: `User-level Codex config ${userCodex.path} sets ${userCodex.key}; migrated filesystem denies may not be enforced.`,
+        hint: "Review the user-level Codex sandbox or permission profile. rigswap does not modify ~/.codex/config.toml unless --global is passed.",
+      });
+      enforcement = enforcement.map((item) =>
+        item.target === "codex" && (item.rule.startsWith("Read(") || item.rule.startsWith("Edit(") || item.rule.startsWith("Write("))
+          ? {
+              ...item,
+              status: "PARTIAL",
+              note: `${item.note} User-level ${userCodex.key} in ${userCodex.path} can override project filesystem denies.`,
+            }
+          : item,
+      );
+    }
+  }
   findings.push(...enforcementFindings(enforcement));
   for (const warning of mergeWarnings) {
     findings.push({
@@ -318,6 +340,9 @@ async function mergeExistingJsonConfigs(files: PlannedFile[], root: string): Pro
           (normalized.permissions as OpenCodePermissionRule[]).filter(isOpenCodeRule),
         );
       }
+      if (version === "v1") {
+        reportDroppedAllows(generated, normalized, mergeWarnings);
+      }
       content = `${JSON.stringify(normalized, null, 2)}\n`;
     }
     merged.push({ ...file, content });
@@ -411,6 +436,53 @@ function dedupeFiles<T extends { path: string }>(files: T[]): T[] {
 
 export function wantsTarget(targets: TargetId[], target: TargetId): boolean {
   return targets.includes(target);
+}
+
+function reportDroppedAllows(
+  generated: Record<string, unknown>,
+  merged: Record<string, unknown>,
+  warnings: string[],
+): void {
+  const generatedPermission = generated.permission;
+  const mergedPermission = merged.permission;
+  if (!generatedPermission || typeof generatedPermission !== "object" || !mergedPermission || typeof mergedPermission !== "object") {
+    return;
+  }
+  for (const [action, value] of Object.entries(generatedPermission as Record<string, unknown>)) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      continue;
+    }
+    const mergedAction = (mergedPermission as Record<string, unknown>)[action];
+    if (!mergedAction || typeof mergedAction !== "object" || Array.isArray(mergedAction)) {
+      continue;
+    }
+    for (const [resource, effect] of Object.entries(value as Record<string, unknown>)) {
+      const kept = (mergedAction as Record<string, unknown>)[resource];
+      if (effect === "allow" && kept === "deny") {
+        warnings.push(`Dropped migrated allow ${action} ${resource} because an existing deny for the same pattern wins.`);
+      }
+    }
+  }
+}
+
+async function readUserCodexConflicts(homeDir: string): Promise<{ path: string; key: string } | undefined> {
+  const configPath = path.join(homeDir, ".codex", "config.toml");
+  const text = await readTextIfExists(configPath);
+  if (!text) {
+    return undefined;
+  }
+  try {
+    const parsed = parseToml(text) as Record<string, unknown>;
+    if (typeof parsed.sandbox_mode === "string") {
+      return { path: configPath, key: "sandbox_mode" };
+    }
+    if (typeof parsed.default_permissions === "string") {
+      return { path: configPath, key: "default_permissions" };
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
 }
 
 function rewritePlannedToolNames(files: PlannedFile[]): PlannedFile[] {

@@ -11,7 +11,7 @@ import { migratePlan } from "../src/engine/migrate.js";
 import { planMigration } from "../src/engine/plan.js";
 import { rollbackMigration } from "../src/engine/rollback.js";
 import { scanProject } from "../src/engine/scan.js";
-import { copyFixture, runNpm } from "./helpers.js";
+import { copyFixture, packageVersion, runNpm } from "./helpers.js";
 
 const execFileAsync = promisify(execFile);
 const dirs: string[] = [];
@@ -72,7 +72,7 @@ describe("P0 install packaging", () => {
       bin: Record<string, string>;
       version: string;
     };
-    expect(pkg.version).toBe("0.8.5");
+    expect(pkg.version).toBe(await packageVersion());
     expect(pkg.bin.rigswap).toBe("./dist/cli.js");
     expect(pkg.scripts.prepare).toMatch(/build/);
     expect(pkg.scripts.prepublishOnly).toMatch(/build/);
