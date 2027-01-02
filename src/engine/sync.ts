@@ -38,6 +38,7 @@ export interface HarnessCommandOptions {
   homeDir?: string;
   offline?: boolean;
   workspace?: Workspace;
+  rewriteTools?: boolean;
 }
 
 export async function syncHarness(
@@ -66,6 +67,7 @@ export async function syncHarness(
       "local-coder": loaded.resolved.models["local-coder"],
       "local-fast": loaded.resolved.models["local-fast"],
     },
+    rewriteTools: Boolean(options.rewriteTools),
   });
   if (workspace.global) {
     plan = relocatePlanForGlobal(plan, workspace.homeDir);
@@ -111,7 +113,7 @@ export async function scanFromManifest(
     protectedPaths.add(resolved);
   }
   ir.protectedPaths = [...protectedPaths];
-  const findings = await lintProject(ir);
+  const findings = await lintProject(ir, manifest.targets.length > 0 ? { targets: manifest.targets } : {});
   return {
     root,
     scope: "repo",

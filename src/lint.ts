@@ -1,11 +1,18 @@
-import { findSecretsInObject, findSecretsInText, redactSecrets } from "./secrets.js";
-import { stripFencedCodeBlocks } from "./markdown.js";
-import { INSTRUCTION_SIZE_LIMIT_BYTES, WINDSURF_RULE_CHAR_LIMIT } from "./version.js";
-import type { LintFinding, ProjectIR } from "./types.js";
+import { findInstructionCoexistence } from "./coexist.js";
 import { pathExists, readJsonIfExists, readTextIfExists } from "./fsutil.js";
+import { stripFencedCodeBlocks } from "./markdown.js";
+import { findSecretsInObject, findSecretsInText, redactSecrets } from "./secrets.js";
+import { DEFAULT_TOOL_LINT_TARGETS, findToolNameHits } from "./tool-names.js";
+import type { LintFinding, ProjectIR, TargetId } from "./types.js";
+import { INSTRUCTION_SIZE_LIMIT_BYTES, WINDSURF_RULE_CHAR_LIMIT } from "./version.js";
 
-export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
+export interface LintOptions {
+  targets?: Array<TargetId | string>;
+}
+
+export async function lintProject(ir: ProjectIR, options: LintOptions = {}): Promise<LintFinding[]> {
   const findings: LintFinding[] = [...(ir.parseFindings ?? [])];
+  const targets = options.targets && options.targets.length > 0 ? options.targets : DEFAULT_TOOL_LINT_TARGETS;
 
   for (const doc of ir.instructions) {
     if (doc.content.length > WINDSURF_RULE_CHAR_LIMIT) {
@@ -36,6 +43,7 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
       });
     }
     findings.push(...secretFindings(doc.source.path, doc.content));
+    findings.push(...toolNameFindings(doc.source.path, doc.content, targets));
   }
 
   for (const rule of ir.rules) {
@@ -67,6 +75,7 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
       });
     }
     findings.push(...secretFindings(rule.source.path, rule.body));
+    findings.push(...(await toolNameFindingsForFile(rule.source.path, rule.body, targets)));
   }
 
   for (const skill of ir.skills) {
@@ -98,6 +107,7 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
       });
     }
     findings.push(...secretFindings(skill.source.path, skill.body));
+    findings.push(...(await toolNameFindingsForFile(skill.source.path, skill.body, targets)));
   }
 
   for (const command of ir.commands) {
@@ -138,6 +148,7 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
       });
     }
     findings.push(...secretFindings(command.source.path, command.body));
+    findings.push(...(await toolNameFindingsForFile(command.source.path, command.body, targets)));
   }
 
   for (const agent of ir.agents) {
@@ -160,6 +171,7 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
       });
     }
     findings.push(...secretFindings(agent.source.path, agent.body));
+    findings.push(...(await toolNameFindingsForFile(agent.source.path, agent.body, targets)));
   }
 
   for (const hook of ir.hooks) {
@@ -299,6 +311,8 @@ export async function lintProject(ir: ProjectIR): Promise<LintFinding[]> {
     }
   }
 
+  findings.push(...(await findInstructionCoexistence(ir.root)));
+
   return dedupeFindings(findings);
 }
 
@@ -321,6 +335,35 @@ const CLAUDE_AT_IMPORT =
 
 export function hasClaudeAtImport(content: string): boolean {
   return CLAUDE_AT_IMPORT.test(stripFencedCodeBlocks(content));
+}
+
+async function toolNameFindingsForFile(
+  filePath: string,
+  fallback: string,
+  targets: Array<TargetId | string>,
+): Promise<LintFinding[]> {
+  const text = (await readTextIfExists(filePath)) ?? fallback;
+  return toolNameFindings(filePath, text, targets);
+}
+
+function toolNameFindings(filePath: string, text: string, targets: Array<TargetId | string>): LintFinding[] {
+  return findToolNameHits(text, targets).map((hit) => {
+    const rewriteHint = hit.rewrite
+      ? hit.rewrite.equivalent
+        ? `Safe rewrite for ${hit.target}: ${hit.rewrite.equivalent}.`
+        : `Safe rewrite for ${hit.target}: ${hit.rewrite.neutral}.`
+      : `No safe automatic rewrite for ${hit.target}; review the reference manually.`;
+    return {
+      id: "harness-tool-name",
+      severity: "warning" as const,
+      path: filePath,
+      line: hit.line,
+      tool: hit.tool,
+      target: hit.target,
+      message: `Line ${hit.line}: \`${hit.tool}\` is not a native tool on ${hit.target}.`,
+      hint: `${rewriteHint} Re-run plan/migrate with --rewrite-tools to preview a dry-run diff before writing target files.`,
+    };
+  });
 }
 
 function secretFindings(filePath: string, text: string): LintFinding[] {
@@ -355,7 +398,7 @@ function dedupeFindings(findings: LintFinding[]): LintFinding[] {
     const key =
       finding.id === "plaintext-secret"
         ? `${finding.id}|${finding.path}|${secretDedupeToken(finding.message)}`
-        : `${finding.id}|${finding.path}|${finding.message}`;
+        : `${finding.id}|${finding.path}|${finding.line ?? ""}|${finding.tool ?? ""}|${finding.target ?? ""}|${finding.message}`;
     if (seen.has(key)) continue;
     seen.add(key);
     result.push({

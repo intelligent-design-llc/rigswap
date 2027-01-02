@@ -14,8 +14,10 @@ import { emitZed } from "../emitters/zed.js";
 import { resolveBackend } from "../mappers.js";
 import { detectOpenCodeVersion } from "../opencode-version.js";
 import { readTextIfExists } from "../fsutil.js";
+import { lintProject, scoreCompatibility } from "../lint.js";
 import { mergeUnmanagedAgentsMd } from "../managed.js";
 import { collectSourcePaths } from "../parsers/merge.js";
+import { isRewritableToolFile, rewriteToolNames } from "../tool-names.js";
 import type {
   BackendId,
   MigrationPlan,
@@ -41,6 +43,7 @@ export async function planMigration(
     opencodeVersion?: OpenCodeVersionRequest;
     pathEnv?: string;
     modelOverrides?: ProjectIRModelAliases;
+    rewriteTools?: boolean;
   },
 ): Promise<MigrationPlan> {
   const targets = resolveTargets(options.preset, options.target);
@@ -132,6 +135,8 @@ export async function planMigration(
 
   const guarded = guardSourceOverwrites(scan, dedupeFiles(files), items);
   const mergedFiles = await mergeExistingManagedMarkdown(guarded.files);
+  const plannedFiles = options.rewriteTools ? rewritePlannedToolNames(mergedFiles) : mergedFiles;
+  const findings = await retargetToolFindings(scan, targets);
 
   return {
     root: scan.root,
@@ -139,9 +144,9 @@ export async function planMigration(
     backend: options.backend,
     targets,
     items: guarded.items,
-    files: mergedFiles,
-    findings: scan.findings,
-    score: scan.score,
+    files: plannedFiles,
+    findings,
+    score: scoreCompatibility(scan.ir, findings),
     opencodeVersion: detection.version,
     sources: scan.sources,
     ...(guarded.skipped.length > 0 ? { skippedSourceFiles: guarded.skipped } : {}),
@@ -206,4 +211,23 @@ function dedupeFiles<T extends { path: string }>(files: T[]): T[] {
 
 export function wantsTarget(targets: TargetId[], target: TargetId): boolean {
   return targets.includes(target);
+}
+
+function rewritePlannedToolNames(files: PlannedFile[]): PlannedFile[] {
+  return files.map((file) => {
+    if (!isRewritableToolFile(file.path)) {
+      return file;
+    }
+    const rewritten = rewriteToolNames(file.content, file.target);
+    if (rewritten.rewritten === 0) {
+      return file;
+    }
+    return { ...file, content: rewritten.text };
+  });
+}
+
+async function retargetToolFindings(scan: ScanResult, targets: TargetId[]): Promise<ScanResult["findings"]> {
+  const retained = scan.findings.filter((finding) => finding.id !== "harness-tool-name");
+  const relinted = await lintProject(scan.ir, { targets });
+  return [...retained, ...relinted.filter((finding) => finding.id === "harness-tool-name")];
 }

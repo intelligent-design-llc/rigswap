@@ -71,6 +71,9 @@ export interface LintFinding {
   path: string;
   message: string;
   hint?: string;
+  line?: number;
+  tool?: string;
+  target?: string;
 }
 
 export interface SourceRef {
