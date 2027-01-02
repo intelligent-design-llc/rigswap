@@ -8,7 +8,7 @@ Not affiliated with or endorsed by Anthropic, OpenAI, Cursor, Windsurf, GitHub/M
 
 ## Quickstart
 
-![rigswap v0.8.1 demo](docs/rigswap-demo.gif)
+![rigswap v0.8.2 demo](docs/rigswap-demo.gif)
 
 ```bash
 npx rigswap demo
@@ -46,22 +46,22 @@ npx rigswap rollback --all --yes
 | Command | What it does |
 |---|---|
 | `rigswap scan [path]` | Read-only inventory, lint findings, compatibility score. `--json`, `--scope repo\|global\|all`, `--from auto\|all\|claude\|codex\|cursor\|windsurf\|copilot\|cline\|continue\|goose` or a CSV, `--target` / `--targets` to lint tool names against specific harnesses. Exits `1` when `[error]`-level findings (such as plaintext secrets) are present. |
-| `rigswap plan [path]` | Deterministic file plan and unified diff. `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--rewrite-tools`, `--json` |
-| `rigswap diff [path]` | Unified diff of planned changes. `--from`, `--opencode-version`, `--rewrite-tools` |
-| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--opencode-version`, `--rewrite-tools` |
-| `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks that emitted files contain no plaintext secrets, validates Cursor / Aider / Windsurf MCP configs, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH |
-| `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. `--yes` / `-y`, `--path`, `--all`, `--remove-manifest` |
-| `rigswap init [path]` | Scan existing rigs (`--from auto` by default) and write canonical `rigswap.yaml`. `--yes`, `--force`, `--backend`, `--preset`, `--target` / `--targets` |
-| `rigswap sync [path]` | Regenerate enabled targets from `rigswap.yaml`, snapshot overwritten files, and record SHA-256 checksums in `.rigswap/state.json`. `--dry-run` / `--plan`, `--yes`, `--worktrees`, `--rewrite-tools` |
-| `rigswap drift [path]` | Compare managed files with `.rigswap/state.json` and `rigswap.yaml`. Reports `in-sync`, `modified`, `missing`, or `stale`. `--json`. Exits `1` on drift. |
-| `rigswap doctor [path]` | Report harness CLIs on PATH and env-var names referenced by the manifest (set vs missing). `--live` probes `/v1/models` with Ollama `/api/tags` fallback. `--backend`, `--endpoint`, `--timeout`, `--apply` |
+| `rigswap plan [path]` | Deterministic file plan and unified diff. `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--opencode-version`, `--rewrite-tools`, `--scope`, `--global`, `--home`, `--json` |
+| `rigswap diff [path]` | Unified diff of planned changes. `--from`, `--opencode-version`, `--rewrite-tools`, `--scope`, `--global`, `--home`, `--json` |
+| `rigswap migrate [path]` | Writes generated files after snapshotting existing targets. `--dry-run`, `--yes`, `--from`, `--target` / `--targets`, `--backend`, `--preset`, `--scope`, `--global`, `--home`, `--opencode-version`, `--rewrite-tools`, `--json` |
+| `rigswap verify [path]` | Parses generated JSON / YAML / TOML / frontmatter, checks emitted files for plaintext secrets and leftover harness tool names (including OpenCode and Codex skills/commands), validates Cursor / Aider / Windsurf MCP configs, and optionally runs `opencode debug config` / `opencode2 debug config` when a matching binary is on PATH. `--json`, `--global`, `--home` |
+| `rigswap rollback [backup-id]` | Restores files from `.rigswap/backups/` and prunes the used snapshot. `--yes` / `-y` are accepted, `--path`, `--global`, `--home`, `--all`, `--remove-manifest`, `--json` |
+| `rigswap init [path]` | Scan existing rigs (`--from auto` by default) and write canonical `rigswap.yaml`. `--yes`, `--force`, `--backend`, `--preset`, `--target` / `--targets`, `--global`, `--home`, `--json` |
+| `rigswap sync [path]` | Regenerate enabled targets from `rigswap.yaml`, snapshot overwritten files, and record SHA-256 checksums in `.rigswap/state.json`. `--dry-run` / `--plan`, `--yes`, `--worktrees`, `--rewrite-tools`, `--global`, `--home`, `--json` |
+| `rigswap drift [path]` | Compare managed files with `.rigswap/state.json` and `rigswap.yaml`. Reports `in-sync`, `modified`, `missing`, or `stale`. `--json`, `--global`, `--home`. Exits `1` on drift. |
+| `rigswap doctor [path]` | Report harness CLIs on PATH and env-var names referenced by the manifest (set vs missing). `--live` probes `/v1/models` with Ollama `/api/tags` fallback. `--backend`, `--endpoint`, `--timeout`, `--apply`, `--json` |
 | `rigswap wizard [path]` | Interactive TTY flow: detect sources, choose preset/backend, optional live probe, preview, write `rigswap.yaml`, and sync |
 | `rigswap demo` | Copy `examples/multi-rig-sandbox/` into a temp dir (or `--dir`) and run the canonical walkthrough |
 | `rigswap schema` | Print the JSON Schema for `rigswap.yaml`. `--out <path>` writes it locally |
 | `rigswap inspect [path]` | Show the resolved harness after `extends:` merging. `--offline`, `--json`. `plan --resolved` is an alias |
-| `rigswap pull [path]` | Merge edits from generated target files back into `rigswap.yaml`. `--from`, `--dry-run`, `--yes` |
-| `rigswap watch [path]` | Watch `rigswap.yaml` and local `extends:` files, then sync on change. `--pull` also watches managed `AGENTS.md`. `--once`, `--debounce`, `--yes` |
-| `rigswap worktree sync [path]` | Discover git worktrees and sync the canonical harness into each one. `--worktree`, `--yes`, `--dry-run` |
+| `rigswap pull [path]` | Merge edits from generated target files back into `rigswap.yaml`. `--from`, `--dry-run`, `--yes`, `--global`, `--home`, `--json` |
+| `rigswap watch [path]` | Watch `rigswap.yaml` and local `extends:` files, then sync on change. `--pull` also watches managed `AGENTS.md`. `--once`, `--debounce`, `--yes`, `--global`, `--home` |
+| `rigswap worktree sync [path]` | Discover git worktrees and sync the canonical harness into each one. `--worktree`, `--yes`, `--dry-run`, `--home`, `--json` |
 
 `migrate` and `sync` are non-destructive toward source rigs: original Claude, Codex, Cursor, Windsurf, Copilot, Cline, Continue, and Goose files stay in place. When a source is also a target (for example `--from codex` with `portable-all`), `plan` skips writing back over the active source files. Re-running `migrate` or `sync` is idempotent.
 
@@ -103,6 +103,7 @@ npx rigswap pull --yes
 npx rigswap scan --global
 npx rigswap init --global --yes
 npx rigswap sync --global --yes
+npx rigswap migrate --global --yes
 ```
 
 `--global` or `--scope user` stores the harness in `~/.rigswap/` and reads/writes user-level configs such as `~/.claude/`, `~/.codex/config.toml`, `~/.codex/AGENTS.md`, `~/.config/opencode/`, `~/.config/goose/`, and `~/.continue/`. Override the home directory with `--home <dir>` or `RIGSWAP_HOME`.
@@ -112,7 +113,7 @@ npx rigswap sync --global --yes
 Use the composite GitHub Action:
 
 ```yaml
-- uses: intelligent-design-llc/rigswap@v0.8.1
+- uses: intelligent-design-llc/rigswap@v0.8.2
   with:
     working-directory: .
     verify: "true"
@@ -146,7 +147,7 @@ A Claude-only repo keeps the v0.3 Claude parser path, so existing Claude migrati
 | Claude `CLAUDE.md`, Codex/Copilot instructions, Cursor/Windsurf always-on rules | `AGENTS.md`; Aider `CONVENTIONS.md` | Exact / partial |
 | Path-scoped rules (`paths`, `globs`, Copilot `applyTo`) | Root or nested `AGENTS.md` | Partial |
 | Commands, Cursor commands, Windsurf workflows, Copilot prompts | `.opencode/commands/*.md` | Exact on OpenCode, partial elsewhere |
-| Skills (`SKILL.md` + scripts/references) | `.opencode/skills/*/SKILL.md` | Exact core |
+| Skills (`SKILL.md` + scripts/references) | `.opencode/skills/*/SKILL.md`; Codex `.agents/skills/*/SKILL.md` | Exact core |
 | MCP configs from any source | OpenCode MCP; LiteLLM does not store MCP secrets | Exact with env rewrite |
 | Claude / Codex / GPT model IDs | LiteLLM aliases `local-reasoning` / `local-coder` / `local-fast` | Exact via proxy |
 

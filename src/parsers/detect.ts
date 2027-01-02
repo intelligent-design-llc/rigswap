@@ -78,7 +78,12 @@ async function hasCodex(root: string, scope: Scope, homeDir: string): Promise<bo
   if (scope === "repo" || scope === "all") {
     if (await isOriginalCodexConfig(path.join(root, ".codex", "config.toml"))) return true;
     if (await pathExists(path.join(root, ".codex", "skills"))) return true;
-    if (await pathExists(path.join(root, ".agents", "skills"))) return true;
+    if (
+      (await pathExists(path.join(root, ".agents", "skills"))) &&
+      !(await pathExists(path.join(root, ".claude", "skills")))
+    ) {
+      return true;
+    }
     if (await pathExists(path.join(root, "AGENTS.override.md"))) return true;
   }
   if (scope === "global" || scope === "all") {

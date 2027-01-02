@@ -151,15 +151,35 @@ function renderAgentsMd(input: {
   if (input.commands && input.commands.length > 0) {
     parts.push("## Commands");
     for (const command of input.commands) {
-      parts.push(`### ${command.name}`);
-      if (command.description) {
-        parts.push(command.description, "");
+      const body = command.body.trim();
+      if (!commandBodyStartsWithHeading(body, command.name)) {
+        parts.push(`### ${command.name}`);
+        if (command.description) {
+          parts.push(command.description, "");
+        }
+      } else if (command.description) {
+        parts.push(`### ${command.name}`, command.description, "");
       }
-      parts.push(demoteMarkdownHeadings(command.body.trim()), "");
+      parts.push(demoteMarkdownHeadings(stripLeadingCommandHeading(body, command.name)), "");
     }
   }
   parts.push(MANAGED_END, "");
   return parts.join("\n");
+}
+
+function commandBodyStartsWithHeading(body: string, name: string): boolean {
+  const first = body.split(/\r?\n/).find((line) => line.trim() !== "");
+  const heading = first?.match(/^#{1,6}\s+(.+?)\s*$/);
+  return Boolean(heading?.[1] && heading[1].trim().toLowerCase() === name.toLowerCase());
+}
+
+function stripLeadingCommandHeading(body: string, name: string): string {
+  if (!commandBodyStartsWithHeading(body, name)) {
+    return body;
+  }
+  const lines = body.split(/\r?\n/);
+  const index = lines.findIndex((line) => line.trim() !== "");
+  return lines.slice(index + 1).join("\n").trim();
 }
 
 function planned(

@@ -5,11 +5,12 @@ import { runDemo } from "./demo.js";
 import { diffPlan } from "./engine/diff.js";
 import { detectDrift, formatDrift } from "./engine/drift.js";
 import { formatDoctor, runDoctor } from "./engine/doctor.js";
+import { relocatePlanForGlobal } from "./engine/global-paths.js";
 import { initHarness } from "./engine/init.js";
 import { formatInspect, inspectHarness } from "./engine/inspect.js";
 import { migratePlan } from "./engine/migrate.js";
 import { parseBackend, parseFrom, parseOpenCodeVersionFlag, parsePreset, parseScope } from "./engine/options.js";
-import { planMigration } from "./engine/plan.js";
+import { mergeExistingManagedMarkdown, planMigration } from "./engine/plan.js";
 import { formatPull, pullHarness } from "./engine/pull.js";
 import { rollbackAll, rollbackMigration } from "./engine/rollback.js";
 import { scanProject } from "./engine/scan.js";
@@ -53,11 +54,13 @@ interface SharedFlags {
 }
 
 export async function runCli(argv = process.argv): Promise<number> {
+  process.exitCode = 0;
   const program = new Command();
   program
     .name("rigswap")
     .description("Unify agent rigs into a portable harness with local model routing.")
     .version(VERSION)
+    .exitOverride()
     .showHelpAfterError()
     .addHelpText(
       "after",
@@ -110,6 +113,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("plan")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
     .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp")
     .option("--targets <csv>", "alias for --target")
@@ -127,8 +132,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write(flags.json ? jsonDump(inspected) : formatInspect(inspected));
         return;
       }
-      const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
-      const plan = await planMigration(scan, planOptions(flags));
+      const plan = await planFromFlags(targetPath, flags);
       const diffs = await diffPlan(plan);
       if (flags.json) {
         process.stdout.write(jsonDump({ plan: summarizePlan(plan), diffs }));
@@ -144,6 +148,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("diff")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
     .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp")
     .option("--targets <csv>", "alias for --target")
@@ -154,8 +160,7 @@ export async function runCli(argv = process.argv): Promise<number> {
     .option("--rewrite-tools", "rewrite harness-specific tool names in planned target files")
     .option("--json", "print JSON")
     .action(async (targetPath: string, flags: SharedFlags) => {
-      const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
-      const plan = await planMigration(scan, planOptions(flags));
+      const plan = await planFromFlags(targetPath, flags);
       const diffs = await diffPlan(plan);
       if (flags.json) {
         process.stdout.write(jsonDump(diffs));
@@ -169,6 +174,8 @@ export async function runCli(argv = process.argv): Promise<number> {
     .command("migrate")
     .argument("[path]", "project path", ".")
     .option("--scope <scope>", "repo | global | all", "repo")
+    .option("--global", "operate on the user-level machine rig")
+    .option("--home <dir>", "override home directory (or RIGSWAP_HOME)")
     .option("--from <source>", "auto | all | claude | codex | cursor | windsurf | copilot | cline | continue | goose or CSV", "auto")
     .option("--target <csv>", "agents-md,opencode,codex,litellm,cursor,aider,windsurf,cline,continue,goose,zed,amp")
     .option("--targets <csv>", "alias for --target")
@@ -184,13 +191,16 @@ export async function runCli(argv = process.argv): Promise<number> {
       if (!flags.dryRun && !flags.yes) {
         throw new UsageError("Refusing to migrate without --yes or --dry-run.");
       }
-      const scan = await scanProject(targetPath, parseScope(flags.scope), flags.home, parseFrom(flags.from));
-      const plan = await planMigration(scan, planOptions(flags));
+      const plan = await planFromFlags(targetPath, flags);
       writeOpenCodeNote(plan.opencodeVersionNote, Boolean(flags.json));
-      const result = await migratePlan(plan, { dryRun: Boolean(flags.dryRun) });
+      const result = await migratePlan(plan, {
+        dryRun: Boolean(flags.dryRun),
+        skipGitignore: Boolean(flags.global) || parseScope(flags.scope) === "global",
+      });
       if (flags.json) {
         process.stdout.write(jsonDump(result));
       } else if (result.dryRun) {
+        writeSkippedSources(plan.skippedSourceFiles);
         process.stdout.write(`Dry run: ${result.written.length} file(s) would change.\n`);
         for (const file of result.written) {
           process.stdout.write(`  ${file}\n`);
@@ -199,14 +209,21 @@ export async function runCli(argv = process.argv): Promise<number> {
         process.stdout.write("\n");
         process.stdout.write(formatDiffs(diffs));
       } else if (result.written.length === 0) {
-        process.stdout.write("Already up to date. No files written.\n");
+        writeSkippedSources(plan.skippedSourceFiles);
+        if (!plan.skippedSourceFiles?.length) {
+          process.stdout.write("Already up to date. No files written.\n");
+        } else {
+          process.stdout.write("No files written.\n");
+        }
       } else {
+        writeSkippedSources(plan.skippedSourceFiles);
         process.stdout.write(
           `Backup: .rigswap/backups/${result.backupId}/ | Manifest: .rigswap/manifest.json\n`,
         );
         process.stdout.write(`Wrote ${result.written.length} file(s).\n`);
         process.stdout.write("Next: review generated plugin stubs, then run `rigswap verify`.\n");
       }
+      writeRewriteWarnings(plan, Boolean(flags.rewriteTools), Boolean(flags.json));
     });
 
   program
@@ -263,6 +280,7 @@ export async function runCli(argv = process.argv): Promise<number> {
         const result = await rollbackAll(root, {
           removeManifest: Boolean(flags.removeManifest),
           manifestPath: workspace.manifestPath,
+          homeDir: workspace.homeDir,
         });
         if (flags.json) {
           process.stdout.write(jsonDump(result));
@@ -284,6 +302,7 @@ export async function runCli(argv = process.argv): Promise<number> {
       const result = await rollbackMigration(
         looksLikePath ? backupId : root,
         looksLikePath ? undefined : backupId,
+        workspace.homeDir,
       );
       if (flags.json) {
         process.stdout.write(jsonDump(result));
@@ -620,7 +639,17 @@ export async function runCli(argv = process.argv): Promise<number> {
       return 2;
     }
     const message = error instanceof Error ? error.message : String(error);
-    if (/Invalid --/.test(message) || /too many arguments|unknown option/i.test(message)) {
+    if (error instanceof Error && "code" in error) {
+      const commanderCode = String((error as { code?: string }).code);
+      if (commanderCode === "commander.helpDisplayed" || commanderCode === "commander.version") {
+        return 0;
+      }
+    }
+    if (
+      /Invalid --/.test(message) ||
+      /too many arguments|unknown option|unknown command/i.test(message) ||
+      (error instanceof Error && "code" in error && String((error as { code?: string }).code).startsWith("commander."))
+    ) {
       process.stderr.write(`${message}\n`);
       return 2;
     }
@@ -637,6 +666,21 @@ function workspaceFrom(targetPath: string, flags: SharedFlags) {
     ...(flags.scope ? { scope: flags.scope } : {}),
     ...(flags.home ? { home: flags.home } : {}),
   });
+}
+
+async function planFromFlags(targetPath: string, flags: SharedFlags) {
+  const workspace = workspaceFrom(targetPath, flags);
+  const scope = workspace.global ? "global" : parseScope(flags.scope);
+  const scanRoot = workspace.global ? workspace.homeDir : targetPath;
+  const scan = await scanProject(scanRoot, scope, workspace.homeDir, parseFrom(flags.from));
+  let plan = await planMigration(scan, planOptions(flags));
+  if (workspace.global || scope === "global") {
+    plan = relocatePlanForGlobal(plan, workspace.homeDir);
+    plan = { ...plan, files: await mergeExistingManagedMarkdown(plan.files), homeDir: workspace.homeDir };
+  } else if (scope === "all") {
+    plan = { ...plan, homeDir: workspace.homeDir };
+  }
+  return plan;
 }
 
 function planOptions(flags: SharedFlags): {
@@ -672,6 +716,34 @@ function scanTargets(flags: SharedFlags): { targets?: string[] } {
     return {};
   }
   return { targets: csv.split(",").map((part) => part.trim()).filter(Boolean) };
+}
+
+function writeSkippedSources(skipped: string[] | undefined): void {
+  if (!skipped || skipped.length === 0) {
+    return;
+  }
+  process.stdout.write(`Skipped source files (left untouched): ${skipped.join(", ")}\n`);
+  process.stdout.write(
+    "The source rig is left untouched, including when a target path is a symlink, hard link, or case-insensitive match for a source file.\n",
+  );
+}
+
+function writeRewriteWarnings(
+  plan: Awaited<ReturnType<typeof planMigration>>,
+  rewriteTools: boolean,
+  json: boolean,
+): void {
+  if (!rewriteTools || json) {
+    return;
+  }
+  const leftover = plan.findings.filter((finding) => finding.id === "harness-tool-name");
+  if (leftover.length === 0) {
+    return;
+  }
+  process.stdout.write("Tool-name rewrites left unchanged where no natural phrasing was safe:\n");
+  for (const finding of leftover) {
+    process.stdout.write(`  ${finding.path}${finding.line ? `:${finding.line}` : ""}: ${finding.message}\n`);
+  }
 }
 
 function writeOpenCodeNote(note: string | undefined, json: boolean): void {

@@ -122,7 +122,7 @@ async function collectInstructions(
       await collectInstructions(ir, full, root, scope);
       continue;
     }
-    if (!entry.isFile()) {
+    if (!entry.isFile() && !entry.isSymbolicLink()) {
       continue;
     }
     if (entry.name === "CLAUDE.md" || entry.name === "CLAUDE.local.md") {

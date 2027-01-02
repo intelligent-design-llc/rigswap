@@ -275,6 +275,7 @@ async function fetchRemote(url: string, options: ResolveExtendsOptions): Promise
   const timeoutMs = options.timeoutMs ?? EXTENDS_FETCH_TIMEOUT_MS;
   const fetchImpl = options.fetchImpl ?? fetch;
   const controller = new AbortController();
+  let sizeExceeded = false;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let current = url;
@@ -296,10 +297,15 @@ async function fetchRemote(url: string, options: ResolveExtendsOptions): Promise
       if (!response.ok) {
         throw new Error(`Failed to fetch extends parent ${current}: HTTP ${response.status}`);
       }
-      return await readCappedBody(response, current, controller);
+      return await readCappedBody(response, current, controller, () => {
+        sizeExceeded = true;
+      });
     }
     throw new Error(`Refusing extends fetch ${url}: exceeded ${MAX_EXTENDS_REDIRECTS} redirects.`);
   } catch (error) {
+    if (sizeExceeded) {
+      throw new Error(`Refusing extends parent ${url}: response exceeds the 1 MB limit.`);
+    }
     if (error instanceof Error && error.name === "AbortError") {
       throw new Error(`Timed out fetching extends parent ${url} after ${timeoutMs}ms.`);
     }
@@ -313,11 +319,17 @@ function isRedirectStatus(status: number): boolean {
   return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
-async function readCappedBody(response: Response, url: string, controller: AbortController): Promise<string> {
+async function readCappedBody(
+  response: Response,
+  url: string,
+  controller: AbortController,
+  markSizeExceeded: () => void,
+): Promise<string> {
   const lengthHeader = response.headers.get("content-length");
   if (lengthHeader) {
     const length = Number(lengthHeader);
     if (Number.isFinite(length) && length > MAX_EXTENDS_BYTES) {
+      markSizeExceeded();
       controller.abort();
       throw new Error(`Refusing extends parent ${url}: Content-Length ${length} exceeds the 1 MB limit.`);
     }
@@ -342,8 +354,13 @@ async function readCappedBody(response: Response, url: string, controller: Abort
     }
     total += value.byteLength;
     if (total > MAX_EXTENDS_BYTES) {
+      markSizeExceeded();
       controller.abort();
-      await reader.cancel();
+      try {
+        await reader.cancel();
+      } catch {
+        // The size-cap error is the actionable failure, even if abort surfaces first.
+      }
       throw new Error(`Refusing extends parent ${url}: response exceeds the 1 MB limit.`);
     }
     chunks.push(Buffer.from(value));

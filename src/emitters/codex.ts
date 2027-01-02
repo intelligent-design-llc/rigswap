@@ -1,8 +1,11 @@
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { stringify as stringifyToml } from "smol-toml";
+import { stringifyFrontmatter } from "../frontmatter.js";
 import { envVarNameFromRef, looksLikeSecretValue, placeholderEnvName } from "../secrets.js";
 import { logicalTierFromModel, type BackendPreset } from "../mappers.js";
 import { isRemoteTransport, mapMcpArgs, mapMcpUrl, oauthRecord } from "../mcp.js";
+import { assertSafeEmittedName, assertSafeRelativeAssetPath } from "../pathsafety.js";
 import type { PlanItem, PlannedFile, ProjectIR } from "../types.js";
 
 export interface CodexEmission {
@@ -10,7 +13,7 @@ export interface CodexEmission {
   items: PlanItem[];
 }
 
-export function emitCodex(ir: ProjectIR, backend: BackendPreset): CodexEmission {
+export async function emitCodex(ir: ProjectIR, backend: BackendPreset): Promise<CodexEmission> {
   const files: PlannedFile[] = [];
   const items: PlanItem[] = [];
   const defaultTier = logicalTierFromModel(ir.model);
@@ -126,6 +129,60 @@ export function emitCodex(ir: ProjectIR, backend: BackendPreset): CodexEmission 
       fidelity: "partial",
       notes: "Codex has no 1:1 slash-command directory; keep commands documented in AGENTS.md.",
     });
+  }
+
+  for (const skill of ir.skills) {
+    const dirName = assertSafeEmittedName(skill.dirName, "skill dirName");
+    const dest = skill.source.scope === "global" ? `~/.agents/skills/${dirName}/SKILL.md` : `.agents/skills/${dirName}/SKILL.md`;
+    const absolutePath =
+      skill.source.scope === "global"
+        ? path.join(ir.homeDir, ".agents", "skills", dirName, "SKILL.md")
+        : path.join(ir.root, ".agents", "skills", dirName, "SKILL.md");
+    const frontmatter: Record<string, unknown> = { name: skill.name };
+    if (skill.description) frontmatter.description = skill.description;
+    files.push({
+      path: dest,
+      absolutePath,
+      content: stringifyFrontmatter(frontmatter, skill.body),
+      encoding: "utf8",
+      fidelity: skill.frontmatterError || skill.allowedTools || skill.hooks ? "partial" : "exact",
+      source: skill.source.path,
+      target: "codex",
+      reason: "Codex project skill",
+    });
+    items.push({
+      source: skill.source.path,
+      destination: dest,
+      fidelity: "exact",
+      notes: "Codex loads repo skills from .agents/skills/<name>/SKILL.md.",
+    });
+    for (const asset of skill.assets) {
+      const safeAsset = assertSafeRelativeAssetPath(asset, "skill asset");
+      const from = path.join(path.dirname(skill.source.path), asset);
+      const content = await readFile(from, "utf8").catch(() => "");
+      const mode = await stat(from)
+        .then((info) => info.mode & 0o777)
+        .catch(() => undefined);
+      const assetDest =
+        skill.source.scope === "global"
+          ? `~/.agents/skills/${dirName}/${safeAsset}`
+          : `.agents/skills/${dirName}/${safeAsset}`;
+      const assetAbs =
+        skill.source.scope === "global"
+          ? path.join(ir.homeDir, ".agents", "skills", dirName, ...safeAsset.split("/"))
+          : path.join(ir.root, ".agents", "skills", dirName, ...safeAsset.split("/"));
+      files.push({
+        path: assetDest,
+        absolutePath: assetAbs,
+        content,
+        encoding: "utf8",
+        fidelity: "exact",
+        source: from,
+        target: "codex",
+        reason: "Codex skill asset",
+        ...(mode !== undefined ? { mode } : {}),
+      });
+    }
   }
 
   return { files, items };

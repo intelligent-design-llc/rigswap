@@ -261,6 +261,7 @@ export interface MigrationPlan {
   sources?: SourceId[];
   skippedSourceFiles?: string[];
   protectedPaths?: string[];
+  homeDir?: string;
 }
 
 export interface ScanResult {
@@ -279,6 +280,7 @@ export interface BackupManifest {
   root: string;
   files: BackupFileRecord[];
   createdDirs?: string[];
+  homeDir?: string;
 }
 
 export interface BackupFileRecord {

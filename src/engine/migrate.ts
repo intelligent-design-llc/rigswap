@@ -8,7 +8,7 @@ import {
   sha256,
   writeText,
 } from "../fsutil.js";
-import { assertPathInsideRoot } from "../pathsafety.js";
+import { assertPathInsideRoot, isPathInsideRoot } from "../pathsafety.js";
 import { targetCollidesWithProtected } from "../samefile.js";
 import type { BackupManifest, MigrationPlan, RunManifest } from "../types.js";
 import { STATE_DIR, VERSION } from "../version.js";
@@ -19,6 +19,7 @@ export interface MigrateResult {
   written: string[];
   unchanged: string[];
   dryRun: boolean;
+  skippedSourceFiles?: string[];
 }
 
 export async function migratePlan(
@@ -28,16 +29,23 @@ export async function migratePlan(
   assertPlanContained(plan);
   const diffs = await diffPlan(plan);
   const changing = diffs.filter((diff) => diff.status !== "unchanged");
+  const skipped = plan.skippedSourceFiles ?? [];
   if (options.dryRun) {
     return {
       written: changing.map((diff) => diff.path),
       unchanged: diffs.filter((diff) => diff.status === "unchanged").map((diff) => diff.path),
       dryRun: true,
+      ...(skipped.length > 0 ? { skippedSourceFiles: skipped } : {}),
     };
   }
 
   if (changing.length === 0) {
-    return { written: [], unchanged: diffs.map((diff) => diff.path), dryRun: false };
+    return {
+      written: [],
+      unchanged: diffs.map((diff) => diff.path),
+      dryRun: false,
+      ...(skipped.length > 0 ? { skippedSourceFiles: skipped } : {}),
+    };
   }
 
   const backupId = await allocateBackupId(plan.root);
@@ -50,12 +58,13 @@ export async function migratePlan(
     root: plan.root,
     files: [],
     createdDirs: [],
+    ...(plan.homeDir ? { homeDir: plan.homeDir } : {}),
   };
 
   const written: string[] = [];
   const createdDirs = new Set<string>();
   for (const file of plan.files) {
-    const absolutePath = assertPathInsideRoot(plan.root, file.absolutePath, `write target ${file.path}`);
+    const absolutePath = assertPlanPath(plan, file.absolutePath, `write target ${file.path}`);
     if (plan.protectedPaths && (await targetCollidesWithProtected(absolutePath, plan.protectedPaths))) {
       continue;
     }
@@ -63,15 +72,16 @@ export async function migratePlan(
     if (current === file.content) {
       continue;
     }
-    for (const dir of await missingAncestors(plan.root, absolutePath)) {
-      createdDirs.add(path.relative(plan.root, dir));
+    const ancestorRoot = ancestorRootFor(plan, absolutePath);
+    for (const dir of await missingAncestors(ancestorRoot, absolutePath)) {
+      createdDirs.add(relativeCreatedDir(plan, ancestorRoot, dir));
     }
     const record: BackupManifest["files"][number] = {
       path: file.path,
       existed: current !== undefined,
     };
     if (current !== undefined) {
-      const backupPath = path.join("files", file.path);
+      const backupPath = path.join("files", backupKey(file.path));
       const backupAbsolute = assertPathInsideRoot(backupRoot, path.join(backupRoot, backupPath), `backup path ${file.path}`);
       record.backupPath = backupPath;
       await writeText(backupAbsolute, current);
@@ -94,6 +104,7 @@ export async function migratePlan(
     written,
     unchanged: diffs.filter((diff) => diff.status === "unchanged").map((diff) => diff.path),
     dryRun: false,
+    ...(skipped.length > 0 ? { skippedSourceFiles: skipped } : {}),
   };
 }
 
@@ -183,6 +194,36 @@ export async function copyBackupFile(from: string, to: string): Promise<void> {
 
 function assertPlanContained(plan: MigrationPlan): void {
   for (const file of plan.files) {
-    assertPathInsideRoot(plan.root, path.resolve(file.absolutePath), `planned file ${file.path}`);
+    assertPlanPath(plan, path.resolve(file.absolutePath), `planned file ${file.path}`);
   }
+}
+
+function assertPlanPath(plan: MigrationPlan, target: string, label: string): string {
+  const resolved = path.resolve(target);
+  if (isPathInsideRoot(plan.root, resolved)) {
+    return resolved;
+  }
+  if (plan.homeDir && isPathInsideRoot(plan.homeDir, resolved)) {
+    return resolved;
+  }
+  return assertPathInsideRoot(plan.root, resolved, label);
+}
+
+function ancestorRootFor(plan: MigrationPlan, absolutePath: string): string {
+  if (plan.homeDir && isPathInsideRoot(plan.homeDir, absolutePath) && !isPathInsideRoot(plan.root, absolutePath)) {
+    return plan.homeDir;
+  }
+  return plan.root;
+}
+
+function relativeCreatedDir(plan: MigrationPlan, ancestorRoot: string, dir: string): string {
+  const relative = path.relative(ancestorRoot, dir);
+  if (plan.homeDir && ancestorRoot === plan.homeDir && ancestorRoot !== plan.root) {
+    return `~/${relative.split(path.sep).join("/")}`;
+  }
+  return relative;
+}
+
+function backupKey(filePath: string): string {
+  return filePath.replace(/^~[\\/]/, "home/").split(path.sep).join("/");
 }
